@@ -53,10 +53,15 @@ Proof. reflexivity. Qed.
 (* root's arg_count answers a count as an i32, and root's arg_byte takes the
    position as an i32, so an artifact can only see the first 2^32 operands
    and the first 2^32 bytes of each one. The statement covers only operand
-   lists inside that range. *)
+   lists inside that range. The bound is stated over Z, like `arg_count_result`
+   and `arg_byte_result`, because 2^32 is not representable as a unary nat:
+   a nat bound would be a four-billion-cell term that no tactic can
+   evaluate. *)
+Definition i32_limit : Z := 4294967296%Z.
+
 Definition addressable (operands : list (list Byte.byte)) : Prop :=
-  List.length operands < Nat.pow 2 32 /\
-  Forall (fun arg => List.length arg < Nat.pow 2 32) operands.
+  Z.lt (Z.of_nat (List.length operands)) i32_limit /\
+  Forall (fun arg => Z.lt (Z.of_nat (List.length arg)) i32_limit) operands.
 
 Definition i32 (n : Z) : value := word (Wasm_int.Int32.repr n).
 Definition byte_value (b : Byte.byte) : value := i32 (Z.of_N (Byte.to_N b)).
