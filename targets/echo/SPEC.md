@@ -45,7 +45,7 @@ This milestone takes the profile as it stands:
 
 ## Checked by fixtures, not by the theorem
 
-- The `_start` shim that calls `echo`.
+- The `_start` export, which is the same function as `echo`.
 - The Preview 1 adapter in `targets/root/wasi-p1.wat`.
 - Empty operands, several empty operands, and spaces within an operand, under Wasmtime, against GNU coreutils `echo`.
 
