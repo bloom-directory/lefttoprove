@@ -57,6 +57,37 @@ Definition status (outcome : copy_outcome) : Z :=
 Definition written (outcome : copy_outcome) : list Byte.byte :=
   match outcome with Copied stdout | Failed stdout => stdout end.
 
+(* The byte dialogue has a small host-independent transition system.
+   Read and write failures are legal choices. A blocked host supplies no
+   response, so liveness here concerns completed responses. *)
+Inductive dialogue :=
+| AwaitRead (remaining output : list Byte.byte)
+| AwaitWrite (byte : Byte.byte) (remaining output : list Byte.byte)
+| Done (outcome : copy_outcome).
+
+Inductive response : dialogue -> dialogue -> Prop :=
+| response_byte b rest out :
+    response (AwaitRead (b :: rest) out) (AwaitWrite b rest out)
+| response_eof out : response (AwaitRead [] out) (Done (Copied out))
+| response_read_error input out : response (AwaitRead input out) (Done (Failed out))
+| response_write b rest out :
+    response (AwaitWrite b rest out) (AwaitRead rest (out ++ [b]))
+| response_write_error b rest out :
+    response (AwaitWrite b rest out) (Done (Failed out)).
+
+Definition dialogue_valid input state :=
+  match state with
+  | AwaitRead remaining out => input = out ++ remaining
+  | AwaitWrite b remaining out => input = out ++ b :: remaining
+  | Done (Copied out) => input = out
+  | Done (Failed out) => exists rest, input = out ++ rest
+  end.
+
+Definition all_responses : Prop :=
+  forall input state, clos_refl_trans _ response (AwaitRead input []) state ->
+    dialogue_valid input state /\ Acc (fun next now => response now next) state /\
+    ((forall next, ~ response state next) -> exists outcome, state = Done outcome).
+
 Definition i32 (n : Z) : value := word (Wasm_int.Int32.repr n).
 Definition byte_value (b : Byte.byte) : value := i32 (Z.of_N (Byte.to_N b)).
 
@@ -135,6 +166,21 @@ Inductive serves (good : machine -> Prop)
     good mid -> write_call mid b true next ->
     serves good next reads writes q' ->
     serves good q (NextByte b :: reads) (true :: writes) q'.
+
+Definition append_outcome initial outcome :=
+  match outcome with
+  | Copied bytes => Copied (initial ++ bytes)
+  | Failed bytes => Failed (initial ++ bytes)
+  end.
+
+(* A completed adapter trace replayed by the command has the same
+   observations in the abstract response protocol. *)
+Definition trace_dialogues : Prop :=
+  forall good q reads writes q' initial outcome,
+    serves good q reads writes q' ->
+    copy_spec reads writes = Some outcome ->
+    clos_refl_trans _ response (AwaitRead (stdin (fst q)) initial)
+      (Done (append_outcome initial outcome)).
 
 End Host.
 
@@ -344,13 +390,15 @@ Definition accepted (root_bytes cat_bytes : list Byte.byte) : Prop :=
 (* The adapter remains trusted. Its byte sequence is included in the release
    checker, and its behavior is represented by the I/O and exit hypotheses. *)
 Definition command_accepted (root_bytes cat_bytes adapter_bytes : list Byte.byte) : Prop :=
-  accepted root_bytes cat_bytes /\
+  accepted root_bytes cat_bytes /\ all_responses /\
   exists root_m cat_m adapter_m,
     run_parse_module root_bytes = Some root_m /\
     run_parse_module cat_bytes = Some cat_m /\
     run_parse_module adapter_bytes = Some adapter_m /\
     forall (hfc : host_function_class) (memory : BlockUpdateMemory)
            (runtime : @host hfc memory),
+      (forall stdin stdout adapter_read adapter_write,
+        @trace_dialogues hfc memory runtime stdin stdout adapter_read adapter_write) /\
       @command_instantiates hfc memory runtime root_m cat_m /\
       @command_traces hfc memory runtime root_m cat_m /\
       @command_total hfc memory runtime root_m cat_m.

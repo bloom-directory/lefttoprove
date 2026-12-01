@@ -6,7 +6,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    paths: [".github/**", "targets/**/Contract.v", "targets/**/verify.sh", "ltp"]
+    paths: [".github/**", "targets/**/Contract.v", "targets/**/verify.sh", "targets/root/**", "targets/cat/**", "targets/wc/**", "ltp"]
   schedule:
     - cron: "17 4 * * 1"
   workflow_dispatch:
@@ -72,3 +72,25 @@ jobs:
           exit $status
       - name: Check every proof against its contract
         run: python3 .github/scripts/accept.py --trusted . --submission . --all --image lefttoprove-verifier
+      - name: Install pinned Wasmtime for command tests
+        shell: bash
+        run: |
+          release=wasmtime-v42.0.1-x86_64-linux
+          curl -fsSL --retry 3 "https://github.com/bytecodealliance/wasmtime/releases/download/v42.0.1/$release.tar.xz" -o "$RUNNER_TEMP/$release.tar.xz"
+          echo "dd5253f3cb521bb094f9951c3d2c45c746b31e5723b07ce56f162ec9bab44d59  $RUNNER_TEMP/$release.tar.xz" | sha256sum -c -
+          tar -xJf "$RUNNER_TEMP/$release.tar.xz" -C "$RUNNER_TEMP" "$release/wasmtime"
+          echo "$RUNNER_TEMP/$release" >> "$GITHUB_PATH"
+      - name: Verify and test the same Wasm artifacts
+        shell: bash
+        run: |
+          bundle="$RUNNER_TEMP/command-proof-bundle"
+          python3 .github/scripts/release_bundle.py build "$bundle" --image lefttoprove-verifier
+          python3 .github/scripts/release_bundle.py proof "$bundle" --image lefttoprove-verifier
+          python3 .github/scripts/release_bundle.py runtime "$bundle"
+          tar -czf "$RUNNER_TEMP/command-proof-bundle.tar.gz" -C "$RUNNER_TEMP" command-proof-bundle
+      - name: Upload command evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: command-proof-bundle
+          path: ${{ runner.temp }}/command-proof-bundle.tar.gz
+          if-no-files-found: error

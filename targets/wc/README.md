@@ -20,12 +20,17 @@ Build the pinned WasmCert checkout as described in the [root README](../root/REA
 WASMCERT=/path/to/WasmCert-Rocq ./targets/wc/verify.sh
 ```
 
-The script assembles and embeds `root.wasm` and `wc.wasm`, compiles the contract and the proof, prints the assumptions, and checks the compiled libraries. When assembly and Rocq run separately, pass both binaries as arguments in that order.
+The script assembles and embeds `root.wasm`, `wc.wasm`, and `wasi-p1.wasm`, compiles the contract and the proof, prints the assumptions, and checks the compiled libraries. When assembly and Rocq run separately, pass all three binaries as arguments in that order.
 
 ## What the proof covers
 
-`artifact_accepted` in [Wc.v](Wc.v) proves `WcContract.accepted artifact_bytes wc_bytes` from [Contract.v](Contract.v). The binaries decode to the modules described in Root’s proof and `Wc.v`. A concrete store shows the two modules link as the contract requires. For finite stdin shorter than 2^32 bytes under the stated host model, the exported `count` function runs to completion and returns the line and byte counts as unsigned i32 values.
+`artifact_accepted` in [Wc.v](Wc.v) checks
+`WcContract.command_accepted artifact_bytes wc_bytes adapter_bytes`.
+The theorem includes the function-level counter result and follows
+`_start` through the decimal output. It exhibits a normal returning run
+with the expected stdout for each input within the bound and a host that
+completes successful byte I/O. It uses Root’s shared forwarding proofs.
 
-Each read goes through `root.read_byte` to the adapter's `read`, as the contract's adapter hypotheses allow. A read error traps, so `count` only returns on EOF. Output rendering in `_start` is checked by the fixtures, not by the theorem.
-
-`Wc.v` reuses Root’s decoded module and its byte-read forwarding theorem. The replay reports WasmCert's upstream assumptions: classical logic, functional extensionality, and abstract SIMD functions. The proof adds no local axioms.
+The [command spec](SPEC.md#command-entry-and-decimal-output) defines the
+format and the host assumptions. The replay reports upstream WasmCert and
+Rocq assumptions. The Preview 1 adapter is pinned and runtime-tested.

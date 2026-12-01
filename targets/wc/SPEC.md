@@ -9,10 +9,11 @@ The first profile is stdin-only `wc -l -c` in the C locale, with stdin connected
 A submission is accepted when this theorem replays, with exactly this type:
 
 ```coq
-Theorem artifact_accepted : WcContract.accepted artifact_bytes wc_bytes.
+Theorem artifact_accepted :
+  WcContract.command_accepted artifact_bytes wc_bytes adapter_bytes.
 ```
 
-`artifact_bytes` is the assembled `targets/root/root.wat` and `wc_bytes` is the submitted `wc.wasm`. `accepted` is closed: [Contract.v](Contract.v) defines everything it mentions, so a proof can't choose its own run relation, host model or linking assumptions. It says:
+`artifact_bytes` is the assembled Root, `wc_bytes` is the submitted command, and `adapter_bytes` is the assembled base-branch Preview 1 adapter. The embedded `accepted` counting contract is closed: [Contract.v](Contract.v) defines everything it mentions, so a proof can't choose its own run relation, host model or linking assumptions. It says:
 
 - **Decoding.** WasmCert decodes both artifacts.
 - **Interface.** `wc.wasm` exports a function `count` with no parameters that returns two `i32` values, the line count and then the byte count. It reads stdin by importing `root.read_byte`.
@@ -29,14 +30,16 @@ What the statement leaves unconstrained, a proof can't rely on:
 
 Reading one byte per call through root makes every split of the input into reads the same, so the chunking obligation holds trivially for this milestone.
 
-## Checked by fixtures, not by the theorem
+## Command entry and decimal output
 
-- The `_start` shim that calls `count`, renders the two fields as `"%7d %7d\n"` and writes them through `root.write_byte`.
-- Read errors and the error exit.
-- The Preview 1 adapter in `targets/root/wasi-p1.wat`.
+The Wasm entry point `_start` implements the single `-l -c` mode with no
+guest arguments. The POSIX shell runner uses that invocation. The proof
+shows that, for correctly linked instances and input shorter than 2^32
+bytes, the export has a normal-return execution and appends the exact
+unsigned decimal fields, at least seven columns each, separated by one
+space and terminated by LF. Reads preserve stdout, and writes append their
+byte and return success. The proof composes with Root’s forwarding theorem.
 
-The rendered output must match the pinned GNU reference on the [fixtures](https://lefttoprove.com/bundles/wc.json). Proving the rendering in Rocq is welcome, as a later milestone.
-
-## Boundaries
-
-The milestone proves that a returning execution exists with the right counts, under a host that always answers reads. It doesn't prove that every execution returns those counts, or anything about hosts that fail reads. Both are open for a later milestone.
+The Wasmtime bundle exercises the concrete adapter and the resulting bytes.
+Read and write failures, all-runs termination, argument parsing and the
+runtime's conformance remain outside this successful-run theorem.

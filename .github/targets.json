@@ -47,10 +47,11 @@
       ],
       "sources": ["targets/root", "targets/wc"],
       "proof": "Wc",
-      "statement": "Specs.WcContract.accepted",
+      "statement": "Specs.WcContract.command_accepted",
       "artifacts": [
         {"name": "artifact_bytes", "wat": "targets/root/root.wat"},
-        {"name": "wc_bytes", "wat": "targets/wc/wc.wat"}
+        {"name": "wc_bytes", "wat": "targets/wc/wc.wat"},
+        {"name": "adapter_bytes", "wat": "targets/root/wasi-p1.wat", "from_base": true}
       ]
     },
     "uniq": {

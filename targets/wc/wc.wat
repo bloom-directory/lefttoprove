@@ -46,19 +46,17 @@
 
   ;; Write $count spaces.
   (func $pad (param $count i32)
-    (block $done
-      (loop $more
-        local.get $count
-        i32.const 0
-        i32.le_s
-        br_if $done
-        i32.const 32
-        call $emit
-        local.get $count
-        i32.const 1
-        i32.sub
-        local.set $count
-        br $more)))
+    local.get $count
+    i32.const 0
+    i32.gt_s
+    if
+      i32.const 32
+      call $emit
+      local.get $count
+      i32.const 1
+      i32.sub
+      call $pad
+    end)
 
   ;; Write the unsigned $value in decimal, right-aligned to $width columns.
   (func $field (param $value i32) (param $width i32)

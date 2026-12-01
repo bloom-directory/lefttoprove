@@ -30,6 +30,27 @@ Proof. reflexivity. Qed.
    shorter than 2^32 bytes. *)
 Definition bound : nat := Nat.pow 2 32.
 
+Definition decimal_byte (n : Z) :=
+  match Byte.of_N (Z.to_N (48 + n mod 10)%Z) with
+  | Some b => b
+  | None => Byte.x30
+  end.
+
+(* Ten decimal digits suffice for the unsigned i32 profile. A signed width
+   counts the remaining field columns while taking decimal digits. *)
+Fixpoint decimal_field (digits : nat) (width n : Z) : list Byte.byte :=
+  match digits with
+  | O => []
+  | S remaining =>
+    (if (n <? 10)%Z
+     then List.repeat Byte.x20 (Z.to_nat (width - 1))
+     else decimal_field remaining (width - 1) (n / 10)) ++ [decimal_byte n]
+  end.
+
+Definition render_counts (input : list Byte.byte) : list Byte.byte :=
+  decimal_field 10 7 (Z.of_nat (fst (counts input))) ++ [Byte.x20] ++
+  decimal_field 10 7 (Z.of_nat (snd (counts input))) ++ [Byte.x0a].
+
 Definition byte_name := String.list_byte_of_string.
 Definition word (n : nat) : value := VAL_num (VAL_int32 (Wasm_int.Int32.repr (Z.of_nat n))).
 Definition invocation (address : funcaddr) (args : list value) :=
@@ -162,6 +183,47 @@ Definition linkable (root_m wc_m : module) : Prop :=
     exported root_m root_inst "read_byte" root_read /\
     count_exported wc_m wc_inst entry.
 
+Definition root_stdio_imports (read write : funcaddr) (m n : name) (a : funcaddr) :=
+  (m = byte_name "root_host" -> n = byte_name "read_byte" -> a = read) /\
+  (m = byte_name "root_host" -> n = byte_name "write_byte" -> a = write).
+
+Definition wc_stdio_imports (read write : funcaddr) (m n : name) (a : funcaddr) :=
+  (m = byte_name "root" -> n = byte_name "read_byte" -> a = read) /\
+  (m = byte_name "root" -> n = byte_name "write_byte" -> a = write).
+
+Definition stdout_host (view : host_state -> list Byte.byte) (ready : machine -> Prop)
+    (adapter_write : funcaddr) : Prop :=
+  forall q b, ready q ->
+    exists q', ready q' /\ view (fst q') = view (fst q) ++ [b] /\
+      forall f,
+        reduce_trans (fst q, snd q, f, invocation adapter_write [word (N.to_nat (Byte.to_N b))])
+                     (fst q', snd q', f, [v_to_e (word 0)]).
+
+Definition prints_counts (root_m wc_m : module) : Prop :=
+  forall (stdin stdout : host_state -> list Byte.byte)
+         (ready : machine -> Prop) root_inst wc_inst
+         adapter_read adapter_write root_read root_write count start,
+    (forall q, ready q ->
+       exists q', ready q' /\ stdin (fst q') = tl (stdin (fst q)) /\
+         stdout (fst q') = stdout (fst q) /\
+         forall f,
+           reduce_trans (fst q, snd q, f, invocation adapter_read [])
+             (fst q', snd q', f,
+              [v_to_e (VAL_num (VAL_int32 (Wasm_int.Int32.repr (next_read (stdin (fst q))))))])) ->
+    stdout_host stdout ready adapter_write ->
+    (forall q, ready q ->
+      linked (snd q) root_m root_inst (root_stdio_imports adapter_read adapter_write) /\
+      linked (snd q) wc_m wc_inst (wc_stdio_imports root_read root_write)) ->
+    exported root_m root_inst "read_byte" root_read ->
+    exported root_m root_inst "write_byte" root_write ->
+    exported wc_m wc_inst "count" count ->
+    exported wc_m wc_inst "_start" start ->
+    forall q caller, ready q -> (Z.of_nat (List.length (stdin (fst q))) < 4294967296)%Z ->
+      exists q',
+        reduce_trans (fst q, snd q, caller, invocation start [])
+                     (fst q', snd q', caller, []) /\
+        stdout (fst q') = stdout (fst q) ++ render_counts (stdin (fst q)).
+
 End Execution.
 
 (* The accepted statement. root_bytes and wc_bytes are the assembled
@@ -177,3 +239,13 @@ Definition accepted (root_bytes wc_bytes : list Byte.byte) : Prop :=
            (runtime : @host hfc memory),
       @linkable hfc memory root_m wc_m /\
       @counts_stdin hfc memory runtime root_m wc_m.
+
+Definition command_accepted (root_bytes wc_bytes adapter_bytes : list Byte.byte) : Prop :=
+  accepted root_bytes wc_bytes /\
+  exists root_m wc_m adapter_m,
+    run_parse_module root_bytes = Some root_m /\
+    run_parse_module wc_bytes = Some wc_m /\
+    run_parse_module adapter_bytes = Some adapter_m /\
+    forall (hfc : host_function_class) (memory : BlockUpdateMemory)
+           (runtime : @host hfc memory),
+      @prints_counts hfc memory runtime root_m wc_m.

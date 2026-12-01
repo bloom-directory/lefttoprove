@@ -40,6 +40,14 @@ that records exit status 1 and leaves both streams unchanged. The recorded
 exit distinguishes it from an ordinary trap. Returning normally corresponds
 to a successful command exit.
 
+The abstract byte dialogue covers every sequence of permitted responses,
+including read errors and write errors after progress. Its invariant says
+that emitted bytes are a prefix of stdin, and success emits all input.
+The proof bounds the number of completed responses for finite input.
+It relates each completed adapter trace used by the Wasm proof to this
+dialogue. Host calls must complete for the protocol's progress result to
+apply to a running command.
+
 For a correctly linked initial state and finite input, assume host calls can
 complete, every reachable Wasm configuration has at most one successor, and
 host calls only append to stdout. Then every reachable stdout is the

@@ -2,6 +2,8 @@
 
 Left to Prove is a project to build small Unix utilities in WebAssembly and prove what their released binaries do. Contributions pair WebAssembly text or binary code with replayable Rocq proofs. Each task defines the supported behavior and the assumptions it makes about the host.
 
+Read the [verification scope](SCOPE.md) for what a claim covers and the evidence required at each boundary.
+
 ## First task
 
 Start with [root](targets/root/SPEC.md), a shared WASI support library for command startup, exit, and byte I/O. The [first byte I/O milestone](targets/root/README.md) proves its byte I/O and argument forwarding exports. The stdin-only [cat](targets/cat/README.md) milestone composes Root with a Rocq proof of the command entry point.

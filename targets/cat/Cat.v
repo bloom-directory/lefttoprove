@@ -1,5 +1,5 @@
 From Stdlib Require Import List NArith ZArith Lia Strings.Byte Strings.String
-  Relations.Relation_Operators.
+  Relations.Relation_Operators Arith.Wf_nat.
 From Wasm Require Import binary_format_parser opsem.
 From Wasm Require instantiation_func interp_instantiate_sound properties.
 From RootIO Require Import ArtifactBytes Steps Root.
@@ -867,6 +867,84 @@ Proof.
 Qed.
 End Instantiation.
 
+Lemma response_preserves input prev next :
+  response prev next -> dialogue_valid input prev -> dialogue_valid input next.
+Proof.
+  intros Hstep. destruct Hstep; cbn; intros Hvalid; try exact Hvalid.
+  - now rewrite List.app_nil_r in Hvalid.
+  - now exists input0.
+  - now rewrite <- List.app_assoc.
+  - now exists (b :: rest).
+Qed.
+
+Definition responses_left (state : dialogue) : nat :=
+  match state with
+  | AwaitRead input _ => 2 * List.length input + 1
+  | AwaitWrite _ input _ => 2 * List.length input + 2
+  | Done _ => 0
+  end.
+
+Lemma response_descends prev next :
+  response prev next -> responses_left next < responses_left prev.
+Proof. intro Hstep. destruct Hstep; simpl; lia. Qed.
+
+Lemma cat_all_responses : all_responses.
+Proof.
+  intros input state Hrun.
+  assert (forall start finish, clos_refl_trans _ response start finish ->
+    dialogue_valid input start -> dialogue_valid input finish) as Hvalid.
+  { intros start finish Hpath. induction Hpath; eauto using response_preserves. }
+  split; [exact (Hvalid _ _ Hrun eq_refl) |].
+  split.
+  - refine (well_founded_lt_compat _ responses_left _ _ state).
+    intros cur next Hstep. exact (response_descends next cur Hstep).
+  - destruct state as [rest out | b rest out | outcome]; intros Hterminal.
+    + exfalso. exact (Hterminal _ (response_read_error rest out)).
+    + exfalso. exact (Hterminal _ (response_write_error b rest out)).
+    + now exists outcome.
+Qed.
+
+Section DialogueTrace.
+Context {hfc : host_function_class} {memory : BlockUpdateMemory}
+        {runtime : @host hfc memory}.
+
+Lemma cat_trace_dialogues stdin stdout read write :
+  @trace_dialogues hfc memory runtime stdin stdout read write.
+Proof.
+  intros good q reads writes final initial outcome Hserve.
+  revert initial outcome.
+  induction Hserve as [q q' reads writes Hgood Hread
+     | q q' reads writes Hgood Hread
+     | q mid q' b reads writes Hgood Hread Hmid Hwrite
+     | q mid next final b reads writes Hgood Hread Hmid Hwrite Hrest IH];
+    intros initial outcome Hspec.
+  - inversion Hspec; subst outcome.
+    destruct Hread as [_ [_ [Hempty _]]].
+    rewrite Hempty. cbn [append_outcome]. rewrite List.app_nil_r.
+    apply rt_step, response_eof.
+  - inversion Hspec; subst outcome.
+    cbn [append_outcome]. rewrite List.app_nil_r.
+    apply rt_step, response_read_error.
+  - inversion Hspec; subst outcome.
+    destruct Hread as [_ [_ Hin]]. rewrite Hin.
+    cbn [append_outcome]. rewrite List.app_nil_r.
+    eapply rt_trans; [apply rt_step, response_byte | apply rt_step, response_write_error].
+  - cbn [copy_spec] in Hspec.
+    destruct (copy_spec reads writes) as [tail |] eqn:Htail; [| discriminate].
+    inversion Hspec; subst outcome.
+    destruct Hread as [_ [_ Hin]].
+    destruct Hwrite as [_ [Hremain Hout]].
+    rewrite Hin.
+    eapply rt_trans; [apply rt_step, response_byte |].
+    eapply rt_trans; [apply rt_step, response_write |].
+    rewrite <- Hremain.
+    specialize (IH (initial ++ [b]) tail eq_refl).
+    destruct tail; cbn [append_outcome prepend] in *;
+      rewrite <- List.app_assoc in IH; exact IH.
+Qed.
+
+End DialogueTrace.
+
 Lemma copy_accepted : CatContract.accepted artifact_bytes cat_bytes.
 Proof.
   exists root_module, cat_module.
@@ -879,12 +957,13 @@ Qed.
 Theorem artifact_accepted :
   CatContract.command_accepted artifact_bytes cat_bytes adapter_bytes.
 Proof.
-  split; [exact copy_accepted |].
+  split; [exact copy_accepted |]. split; [exact cat_all_responses |].
   exists root_module, cat_module.
   refine (ex_intro _ _ _).
   split; [exact root_decodes |]. split; [exact cat_decodes |].
   split; [vm_compute; reflexivity |].
-  intros hfc memory runtime. split; [apply cat_command_instantiates |].
+  intros hfc memory runtime. split; [intros; apply cat_trace_dialogues |].
+  split; [apply cat_command_instantiates |].
   split; [apply cat_command_traces | apply cat_command_total].
 Qed.
 
