@@ -17,8 +17,9 @@ Theorem artifact_accepted : EchoContract.accepted root_bytes echo_bytes.
 - **Decoding.** WasmCert decodes both artifacts.
 - **Interface.** `echo.wasm` exports a function `echo` with no parameters and no results. It reads its operands by importing `root.arg_count` and `root.arg_byte`, and writes by importing `root.write_byte`.
 - **Linking.** For any instances of root and echo whose function spaces are their imports followed by their own decoded functions, with root's `root_host` imports bound to the adapter and echo's `root` imports bound to root's exports. The instances must stay linked in every state where echo calls root.
-- **Host.** The operand list is fixed before the run. Each adapter argument-count call, from any frame, returns the number of operands and leaves stdout alone. Each adapter argument-byte call for an index and a position, from any frame, returns that byte of that operand, or `-1` when the index or the position is out of range, and leaves stdout alone. Each adapter write of byte `b`, from any frame, reports success, appends `b` to stdout, and leaves the operands alone.
-- **Every trace.** For every such host, calling `echo` from any frame of any ready state runs to a final state, returns nothing, and leaves stdout with exactly the joined operands and a final LF.
+- **Host.** The operand list is fixed before the run. Each adapter argument-count call, from any frame, returns the number of operands and leaves stdout alone. Each adapter argument-byte call for an index and a position, both read as unsigned, from any frame, returns that byte of that operand, or `-1` when the index or the position is out of range, and leaves stdout alone. Each adapter write of byte `b`, from any frame, reports success, appends `b` to stdout, and leaves the operands alone.
+- **Addressability.** root's `arg_count` answers a count as an i32, and `arg_byte` takes the position as an i32, so an artifact can only see the first 2^32 operands and the first 2^32 bytes of each one. The statement covers only operand lists inside that range, which `addressable` in the contract says.
+- **Every trace.** For every such host, and every operand list the artifact can address, calling `echo` from any frame of any ready state runs to a final state, returns nothing, and leaves stdout with exactly the joined operands and a final LF.
 - **Non-vacuity.** Some store links both modules this way, with root exporting `arg_count`, `arg_byte` and `write_byte` and echo exporting `echo`. Without this, an artifact with no `echo` export, or one that can't be linked, would make the statement hold trivially.
 
 The specification the statement proves is `echo_output`: the operands joined by one space, then one LF. `join_operands` keeps every operand's bytes and every empty operand, and adds exactly one space between two operands.
@@ -29,7 +30,7 @@ What the statement leaves unconstrained, a proof can't rely on:
 - Tables, memories and globals are arbitrary, so `echo` must keep its state in locals.
 - How the host state represents stdout, and which host states are reachable, are arbitrary.
 
-The operand list is a parameter of the statement, so the theorem covers every operand list, and in particular every list in the input domain below.
+The operand list is a parameter of the statement, so the theorem covers every operand list the artifact can address, and in particular every list in the input domain below.
 
 ## Profile
 
