@@ -20,10 +20,11 @@
       ],
       "sources": ["targets/root", "targets/cat"],
       "proof": "Cat",
-      "statement": "Specs.CatContract.accepted",
+      "statement": "Specs.CatContract.command_accepted",
       "artifacts": [
         {"name": "artifact_bytes", "wat": "targets/root/root.wat"},
-        {"name": "cat_bytes", "wat": "targets/cat/cat.wat"}
+        {"name": "cat_bytes", "wat": "targets/cat/cat.wat"},
+        {"name": "adapter_bytes", "wat": "targets/root/wasi-p1.wat", "from_base": true}
       ]
     },
     "head": {
@@ -41,25 +42,27 @@
     },
     "wc": {
       "contracts": [
+        {"module": "RootContract", "path": "targets/root/Contract.v"},
         {"module": "WcContract", "path": "targets/wc/Contract.v"}
       ],
-      "sources": ["targets/wc"],
+      "sources": ["targets/root", "targets/wc"],
       "proof": "Wc",
       "statement": "Specs.WcContract.accepted",
       "artifacts": [
-        {"name": "root_bytes", "wat": "targets/root/root.wat"},
+        {"name": "artifact_bytes", "wat": "targets/root/root.wat"},
         {"name": "wc_bytes", "wat": "targets/wc/wc.wat"}
       ]
     },
     "uniq": {
       "contracts": [
+        {"module": "RootContract", "path": "targets/root/Contract.v"},
         {"module": "UniqContract", "path": "targets/uniq/Contract.v"}
       ],
-      "sources": ["targets/uniq"],
+      "sources": ["targets/root", "targets/uniq"],
       "proof": "Uniq",
       "statement": "Specs.UniqContract.accepted",
       "artifacts": [
-        {"name": "root_bytes", "wat": "targets/root/root.wat"},
+        {"name": "artifact_bytes", "wat": "targets/root/root.wat"},
         {"name": "uniq_bytes", "wat": "targets/uniq/uniq.wat"}
       ]
     }

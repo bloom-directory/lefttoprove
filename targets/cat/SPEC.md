@@ -9,10 +9,11 @@ The first profile copies a finite byte stream from stdin to stdout with no argum
 A submission is accepted when this theorem replays, with exactly this type:
 
 ```coq
-Theorem artifact_accepted : CatContract.accepted root_bytes cat_bytes.
+Theorem artifact_accepted :
+  CatContract.command_accepted artifact_bytes cat_bytes adapter_bytes.
 ```
 
-`root_bytes` is the assembled `targets/root/root.wat` and `cat_bytes` is the submitted `cat.wasm`. `accepted` is closed: [Contract.v](Contract.v) and the root contract define everything it mentions, so a proof can't choose its own run relation, host model or linking assumptions. The run relation is WasmCert's `reduce_trans`. The statement holds for every host function class, memory implementation and host runtime. It says:
+`artifact_bytes` is the assembled Root, `cat_bytes` is the submitted command, and `adapter_bytes` is the assembled base-branch Preview 1 adapter. The embedded `accepted` loop contract is closed: [Contract.v](Contract.v) and the root contract define everything it mentions, so a proof can't choose its own run relation, host model or linking assumptions. The run relation is WasmCert's `reduce_trans`. The statement holds for every host function class, memory implementation and host runtime. It says:
 
 - **Decoding.** WasmCert decodes both artifacts.
 - **Interface.** `cat.wasm` exports a function `copy` with no parameters that returns one `i32`: 0 after copying to end of input and 1 after a failure. It reads and writes by importing `root.read_byte` and `root.write_byte`.
@@ -30,14 +31,25 @@ What the statement leaves unconstrained, a proof can't rely on:
 
 Reading and writing one byte per call through root makes every split of the input the same, so the chunking obligation holds trivially for this milestone. Buffered copying and short writes are open.
 
-## Checked by fixtures, not by the theorem
+## Command entry
 
-- The `_start` shim that calls `copy` and maps a failure to the error exit through `root_host.fail`.
-- The Preview 1 adapter in `targets/root/wasi-p1.wat`.
-- Binary input, EOF and injected read and write errors under Wasmtime.
+The command theorem decodes all three Wasm modules and follows the actual
+`_start` export, including the call to the linked `root_host.fail` on
+failure. Its host model represents `proc_exit(1)` as a non-returning call
+that records exit status 1 and leaves both streams unchanged. The recorded
+exit distinguishes it from an ordinary trap. Returning normally corresponds
+to a successful command exit.
 
-The [reference traces](fixtures.json) and the [fixtures](https://lefttoprove.com/bundles/cat.json) pin the expected output and exit status.
+For a correctly linked initial state and finite input, assume host calls can
+complete, every reachable Wasm configuration has at most one successor, and
+host calls only append to stdout. Then every reachable stdout is the
+initial stdout followed by a prefix of the input, and every maximal
+execution has the specified outcome. On success all input is copied. On
+failure the prefix emitted before the failure is preserved.
 
-## Boundaries
-
-The milestone proves that returning executions exist with the right status and streams. It doesn't prove that every execution returns, or say anything about a host that answers outside the modeled events. Both are open for a later milestone.
+The adapter implements the modeled I/O and process exit contract as a
+trusted deployment assumption. WasmCert checks instantiation of Root and
+the command against the typed adapter interface. Wasmtime fixtures exercise
+the concrete adapter and runtime loading. Buffered
+I/O, short writes within a buffer, and host behavior outside the stated
+assumptions remain outside this milestone.

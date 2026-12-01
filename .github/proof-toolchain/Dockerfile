@@ -20,7 +20,7 @@ RUN opam update \
       dune.3.21.1 coq-compcert.3.17 coq-flocq.4.2.2 coq-ext-lib.0.13.1 \
       coq-mathcomp-ssreflect.2.4.0 rocq-parseque.0.3.1 cmdliner.2.1.1 wasm.2.0.2 zarith.1.14 \
  && cd "$WASMCERT" \
- && opam exec -- dune build -j 4 theories/opsem.vo theories/binary_format_parser.vo theories/memory_list.vo
+ && opam exec -- dune build -j 4 theories/opsem.vo theories/binary_format_parser.vo theories/memory_list.vo theories/interp_instantiate_sound.vo
 
 RUN archive=wasm-tools-1.252.0-x86_64-linux.tar.gz \
  && curl --fail --location --silent --show-error --retry 3 \

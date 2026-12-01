@@ -1,5 +1,7 @@
-From Stdlib Require Import List NArith ZArith Strings.Byte Strings.String.
+From Stdlib Require Import List NArith ZArith Strings.Byte Strings.String
+  Relations.Relation_Operators.
 From Wasm Require Import datatypes operations opsem binary_format_parser.
+From Wasm Require Import instantiation_spec.
 From Specs Require Import RootContract.
 Import ListNotations RootContract.
 
@@ -197,6 +199,131 @@ Definition copies_stdin (root_m cat_m : module) : Prop :=
         stdout (fst q') = stdout (fst q) ++ stdin (fst q) /\
         stdin (fst q') = [].
 
+(* Models the platform's non-returning proc_exit(1) boundary. WasmCert
+   represents a non-returning host call by AI_trap. The host state records
+   the exit, which distinguishes it from an ordinary Wasm trap. *)
+Definition exits_one (stdin stdout : host_state -> list Byte.byte)
+    (exit_code : host_state -> option Z) (fail : funcaddr) (q q' : machine) : Prop :=
+  (forall f, reduce_trans (fst q, snd q, f, invocation fail [])
+                          (fst q', snd q', f, [AI_trap])) /\
+  stdin (fst q') = stdin (fst q) /\
+  stdout (fst q') = stdout (fst q) /\
+  exit_code (fst q') = Some 1%Z.
+
+Definition command_linked (s : store_record) (cat_m : module) (cat_inst : moduleinst)
+    (root_read root_write fail : funcaddr) : Prop :=
+  linked s cat_m cat_inst (fun m n a =>
+    cat_imports root_read root_write m n a /\
+    (m = byte_name "root_host" -> n = byte_name "fail" -> a = fail)).
+
+Definition entry_result (outcome : copy_outcome) : list administrative_instruction :=
+  match outcome with Copied _ => [] | Failed _ => [AI_trap] end.
+
+Definition command_traces (root_m cat_m : module) : Prop :=
+  forall stdin stdout exit_code root_inst cat_inst
+      adapter_read adapter_write root_read root_write copy start fail,
+    exported root_m root_inst "read_byte" root_read ->
+    exported root_m root_inst "write_byte" root_write ->
+    exported cat_m cat_inst "copy" copy ->
+    exported cat_m cat_inst "_start" start ->
+    forall q reads writes copy_end,
+      command_linked (snd q) cat_m cat_inst root_read root_write fail ->
+      serves stdin stdout adapter_read adapter_write
+        (cat_linked root_m cat_m root_inst cat_inst
+           adapter_read adapter_write root_read root_write)
+        q reads writes copy_end ->
+      (forall bytes, copy_spec reads writes = Some (Failed bytes) ->
+        exists q', exits_one stdin stdout exit_code fail copy_end q') ->
+      exists outcome q',
+        copy_spec reads writes = Some outcome /\
+        (forall caller,
+          reduce_trans (fst q, snd q, caller, invocation start [])
+                       (fst q', snd q', caller, entry_result outcome)) /\
+        stdout (fst q') = stdout (fst q) ++ written outcome /\
+        (exists rest, stdin (fst q) = written outcome ++ rest) /\
+        match outcome with
+        | Copied bytes => q' = copy_end /\ stdin (fst q) = bytes /\ stdin (fst q') = []
+        | Failed _ => exit_code (fst q') = Some 1%Z
+        end.
+
+Definition configuration := (host_state * store_record * frame * list administrative_instruction)%type.
+Definition config_stream (view : host_state -> list Byte.byte) (c : configuration) :=
+  let '(hs, _, _, _) := c in view hs.
+
+Definition terminal (c : configuration) := forall next, ~ reduce_tuple c next.
+
+Definition prefix (xs ys : list Byte.byte) := exists rest, ys = xs ++ rest.
+
+Definition host_stdout_append (stdout : host_state -> list Byte.byte) : Prop :=
+  forall hs store sig fn args hs' result,
+    host_application hs store sig fn args hs' result ->
+    prefix (stdout hs) (stdout hs').
+
+(* Runtime determinacy is a condition on the reachable configurations.
+   Every host interaction must preserve already emitted stdout. *)
+Definition command_total (root_m cat_m : module) : Prop :=
+  forall stdin stdout exit_code (ready : machine -> Prop) root_inst cat_inst
+      adapter_read adapter_write root_read root_write copy start fail,
+    exported root_m root_inst "read_byte" root_read ->
+    exported root_m root_inst "write_byte" root_write ->
+    exported cat_m cat_inst "copy" copy ->
+    exported cat_m cat_inst "_start" start ->
+    (forall q, ready q -> command_linked (snd q) cat_m cat_inst root_read root_write fail) ->
+    (forall q, ready q ->
+      cat_linked root_m cat_m root_inst cat_inst adapter_read adapter_write root_read root_write q) ->
+    (forall q, ready q -> exists event next, ready next /\
+      read_call stdin stdout adapter_read q event next) ->
+    (forall q b, ready q -> exists ok next, ready next /\
+      write_call stdin stdout adapter_write q b ok next) ->
+    (forall q, ready q -> exit_code (fst q) = None) ->
+    (forall q, ready q -> exists q', exits_one stdin stdout exit_code fail q q') ->
+    host_stdout_append stdout ->
+    forall q caller, ready q ->
+      let initial := (fst q, snd q, caller, invocation start []) in
+      (forall x y z, reduce_trans initial x ->
+        reduce_tuple x y -> reduce_tuple x z -> y = z) ->
+      exists outcome q',
+        let finish := (fst q', snd q', caller, entry_result outcome) in
+        terminal finish /\
+        config_stream stdout finish = stdout (fst q) ++ written outcome /\
+        prefix (written outcome) (stdin (fst q)) /\
+        (match outcome with
+         | Copied bytes => bytes = stdin (fst q) /\ stdin (fst q') = [] /\
+           exit_code (fst q') = None
+         | Failed _ => exit_code (fst q') = Some 1%Z
+         end) /\
+        forall current, reduce_trans initial current ->
+          (exists bytes, config_stream stdout current = stdout (fst q) ++ bytes /\
+            prefix bytes (stdin (fst q))) /\
+          reduce_trans current finish /\ Acc (fun y x => reduce_tuple x y) current.
+
+(* The adapter is abstracted to its typed host imports at this boundary.
+   Instantiate the exact decoded Root and cat modules using WasmCert, then
+   link their exports to the byte-stream and exit contracts above. *)
+Definition adapter_store (read write count byte fail : host_function) : store_record :=
+  let i32 := T_num T_i32 in
+  Build_store_record
+    [FC_func_host (Tf [] [i32]) read;
+     FC_func_host (Tf [i32] [i32]) write;
+     FC_func_host (Tf [] [i32]) count;
+     FC_func_host (Tf [i32; i32] [i32]) byte;
+     FC_func_host (Tf [] []) fail] [] [] [] [] [].
+
+Definition command_instantiates (root_m cat_m : module) : Prop :=
+  forall (hs : host_state) read write count byte fail,
+    exists root_s command_s root_inst cat_inst root_read root_write copy start,
+      instantiate (adapter_store read write count byte fail) root_m
+        [EV_func 0%N; EV_func 1%N; EV_func 2%N; EV_func 3%N]
+        (root_s, Build_frame [] root_inst, []) /\
+      instantiate root_s cat_m [EV_func root_read; EV_func root_write; EV_func 4%N]
+        (command_s, Build_frame [] cat_inst, []) /\
+      linked command_s root_m root_inst (root_imports 0%N 1%N) /\
+      command_linked command_s cat_m cat_inst root_read root_write 4%N /\
+      exported root_m root_inst "read_byte" root_read /\
+      exported root_m root_inst "write_byte" root_write /\
+      exported cat_m cat_inst "copy" copy /\
+      exported cat_m cat_inst "_start" start.
+
 End Execution.
 
 (* The accepted statement. root_bytes is the assembled targets/root/root.wat
@@ -213,3 +340,17 @@ Definition accepted (root_bytes cat_bytes : list Byte.byte) : Prop :=
       @cat_linkable hfc memory root_m cat_m /\
       @copies_traces hfc memory runtime root_m cat_m /\
       @copies_stdin hfc memory runtime root_m cat_m.
+
+(* The adapter remains trusted. Its byte sequence is included in the release
+   checker, and its behavior is represented by the I/O and exit hypotheses. *)
+Definition command_accepted (root_bytes cat_bytes adapter_bytes : list Byte.byte) : Prop :=
+  accepted root_bytes cat_bytes /\
+  exists root_m cat_m adapter_m,
+    run_parse_module root_bytes = Some root_m /\
+    run_parse_module cat_bytes = Some cat_m /\
+    run_parse_module adapter_bytes = Some adapter_m /\
+    forall (hfc : host_function_class) (memory : BlockUpdateMemory)
+           (runtime : @host hfc memory),
+      @command_instantiates hfc memory runtime root_m cat_m /\
+      @command_traces hfc memory runtime root_m cat_m /\
+      @command_total hfc memory runtime root_m cat_m.

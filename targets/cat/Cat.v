@@ -1,6 +1,7 @@
 From Stdlib Require Import List NArith ZArith Lia Strings.Byte Strings.String
   Relations.Relation_Operators.
 From Wasm Require Import binary_format_parser opsem.
+From Wasm Require instantiation_func interp_instantiate_sound properties.
 From RootIO Require Import ArtifactBytes Steps Root.
 From Specs Require Import RootContract CatContract.
 
@@ -136,6 +137,31 @@ Proof.
       * apply Forall2_cons; [eexists; split; reflexivity |].
         apply Forall2_cons; [eexists; split; reflexivity | apply Forall2_nil].
     + exists 3%N. split; [left; reflexivity | reflexivity].
+Qed.
+
+Lemma cat_start_links (s : store_record) inst root_read root_write start fail :
+  command_linked s cat_module inst root_read root_write fail ->
+  exported cat_module inst "_start" start ->
+  exists copy,
+    lookup_N (inst_funcs inst) 2%N = Some fail /\
+    lookup_N (inst_funcs inst) 3%N = Some copy /\
+    lookup_N (s_funcs s) start = Some (FC_func_native start_type inst start_code).
+Proof.
+  intros [_ [imports [own [Hfuncs [Himports Hown]]]]] [index [Hin Hlookup]].
+  destruct Hin as [Hin | [Hin | []]]; [discriminate Hin |].
+  injection Hin as <-.
+  cbn [cat_module mod_imports mod_funcs] in Himports, Hown.
+  inversion Himports as [| ? read ? imports' _ Htail]; subst imports.
+  inversion Htail as [| ? write ? imports'' _ Hlast]; subst imports'.
+  inversion Hlast as [| ? fail' ? imports''' [_ [_ Hbind]] Hnil]; subst imports''.
+  inversion Hnil; subst.
+  specialize (Hbind eq_refl eq_refl). subst fail'.
+  inversion Hown as [| ? copy ? own' _ Htail_own]; subst own.
+  inversion Htail_own as [| ? start' ? own'' [ty [Hty Hstart]] Hnil_own]; subst own'.
+  inversion Hnil_own; subst.
+  rewrite Hfuncs in Hlookup |- *. cbn in Hlookup |- *. injection Hlookup as <-.
+  change (Some start_type = Some ty) in Hty. injection Hty as <-.
+  now exists copy.
 Qed.
 
 End Linking.
@@ -564,15 +590,302 @@ Proof.
     exists q1. split; [exact Hready1 | split; [apply Hgood; exact Hready0 | exact Hcall]].
 Qed.
 
+(* A non-returning call bubbles through the branch, function label and frame. *)
+Lemma start_failed q mid q' caller inst start copy fail :
+  lookup_N (s_funcs (snd q)) start = Some (FC_func_native start_type inst start_code) ->
+  lookup_N (inst_funcs inst) 3%N = Some copy ->
+  lookup_N (inst_funcs inst) 2%N = Some fail ->
+  reduce_trans (at_code q (Build_frame [] inst) (invocation copy []))
+               (at_code mid (Build_frame [] inst) [admin_word I32.one]) ->
+  reduce_trans (at_code mid (Build_frame [] inst) (invocation fail []))
+               (at_code q' (Build_frame [] inst) [AI_trap]) ->
+  reduce_trans (at_code q caller (invocation start [])) (at_code q' caller [AI_trap]).
+Proof.
+  intros Hstart Hcopy Hfail Hrun Hexit.
+  set (f := Build_frame [] inst).
+  assert (Hbody : reduce_trans (at_code q f (to_e_list (modfunc_body start_code)))
+                               (at_code q' f [AI_trap])).
+  {
+    cbn [start_code modfunc_body to_e_list].
+    eapply rt_trans.
+    - exact (prefix_call q mid f 3%N copy [] [] [word I32.one]
+        [AI_basic (BI_if empty_block [BI_call 2%N; BI_unreachable] [])] Hcopy Hrun).
+    - eapply step_then; [apply r_simple, rs_if_true; discriminate |].
+      eapply step_then; [eapply r_block with (vs := []) (t1s := []) (t2s := []); reflexivity |].
+      eapply rt_trans with (y := at_code q' f [AI_label 0 [] [AI_trap]]).
+      + refine (lift_run (LH_rec [] 0 [] (LH_base [] []) [])
+          (fun es => [AI_label 0 [] es]) mid f _ q' f _ _ _).
+        * intro es. simpl. now rewrite List.app_nil_r.
+        * eapply step_then.
+          -- eapply r_label with (lh := LH_base [] [AI_basic BI_unreachable]).
+             ++ apply r_call. exact Hfail.
+             ++ reflexivity.
+             ++ reflexivity.
+          -- eapply rt_trans with (y := at_code q' f [AI_trap; AI_basic BI_unreachable]).
+             ++ exact (lift_run (LH_base [] [AI_basic BI_unreachable])
+                  (fun es => es ++ [AI_basic BI_unreachable]) mid f _ q' f _
+                  (fun _ => eq_refl) Hexit).
+             ++ apply rt_step, r_simple.
+                eapply rs_trap with (lh := LH_base [] [AI_basic BI_unreachable]);
+                  [discriminate | reflexivity].
+      + apply rt_step, r_simple, rs_label_trap.
+  }
+  eapply step_then.
+  - eapply r_invoke_native with (x := 2%N) (ts := []) (es := modfunc_body start_code)
+      (ts1 := []) (ts2 := []) (vs := []) (n := 0) (k := 0); try reflexivity.
+    exact Hstart.
+  - eapply rt_trans; [exact (lift_into_wrapper 0 caller _ _ Hbody) |].
+    apply rt_trans with (y := at_code q' caller [AI_frame 0 f [AI_trap]]).
+    + apply rt_step, r_frame, r_simple, rs_label_trap.
+    + apply rt_step, r_simple, rs_local_trap.
+Qed.
+
+Lemma start_succeeded q q' caller inst start copy :
+  lookup_N (s_funcs (snd q)) start = Some (FC_func_native start_type inst start_code) ->
+  lookup_N (inst_funcs inst) 3%N = Some copy ->
+  reduce_trans (at_code q (Build_frame [] inst) (invocation copy []))
+               (at_code q' (Build_frame [] inst) [admin_word I32.zero]) ->
+  reduce_trans (at_code q caller (invocation start [])) (at_code q' caller []).
+Proof.
+  intros Hstart Hcopy Hrun.
+  set (f := Build_frame [] inst).
+  apply (invoke_native (fst q) (snd q) (fst q') (snd q') caller inst start 2%N
+    [] [] [] [] (modfunc_body start_code) [] [] f); try reflexivity; [exact Hstart |].
+  eapply rt_trans.
+  - exact (prefix_call q q' f 3%N copy [] [] [word I32.zero]
+      [AI_basic (BI_if empty_block [BI_call 2%N; BI_unreachable] [])] Hcopy Hrun).
+  - eapply step_then; [apply r_simple, rs_if_false; reflexivity |].
+    eapply step_then; [eapply r_block with (vs := []) (t1s := []) (t2s := []); reflexivity |].
+    apply rt_step, r_simple, rs_label_const. reflexivity.
+Qed.
+
+Lemma cat_command_traces : command_traces root_module cat_module.
+Proof.
+  intros stdin stdout exit_code root_inst cat_inst adapter_read adapter_write
+    root_read root_write copy start fail Hread Hwrite Hcopy Hstart
+    q reads writes mid Hlinked Hserves Hfail.
+  destruct (cat_start_links _ _ _ _ _ _ Hlinked Hstart) as [copy' [Hfail_link [Hcopy_link Hstart_body]]].
+  pose proof (cat_export_copy _ _ Hcopy) as Hcopy_index.
+  assert (copy' = copy) by congruence. subst copy'.
+  destruct (cat_copies_traces _ _ _ _ _ _ _ _ _ Hread Hwrite Hcopy _ _ _ _ Hserves)
+    as [outcome [Houtcome [Hrun [Hstdout [Hprefix Hinput]]]]].
+  destruct outcome as [bytes | bytes].
+  - exists (Copied bytes), mid. repeat split; try assumption.
+    + intro caller. apply (start_succeeded q mid caller cat_inst start copy); try assumption.
+      exact (Hrun (Build_frame [] cat_inst)).
+    + exact (proj1 Hinput).
+    + exact (proj2 Hinput).
+  - destruct (Hfail bytes Houtcome) as [q' [Hexit [_ [Hstdout' Hcode]]]].
+    exists (Failed bytes), q'. repeat split; try assumption.
+    + intro caller. apply (start_failed q mid q' caller cat_inst start copy fail); try assumption.
+      * exact (Hrun (Build_frame [] cat_inst)).
+      * exact (Hexit (Build_frame [] cat_inst)).
+    + now rewrite Hstdout'.
+Qed.
+
+Lemma ready_serves stdin stdout adapter_read adapter_write good ready :
+  (forall q, ready q -> good q) ->
+  (forall q, ready q -> exists event next, ready next /\
+    read_call stdin stdout adapter_read q event next) ->
+  (forall q b, ready q -> exists ok next, ready next /\
+    write_call stdin stdout adapter_write q b ok next) ->
+  forall input q, ready q -> stdin (fst q) = input ->
+    exists reads writes final,
+      ready final /\ serves stdin stdout adapter_read adapter_write good q reads writes final.
+Proof.
+  intros Hgood Hreads Hwrites input.
+  induction input as [| byte rest IH]; intros q Hready Hinput;
+    destruct (Hreads q Hready) as [event [mid [Hmid Hread]]];
+    destruct event as [b | |].
+  - destruct Hread as [_ [_ Hin]]. rewrite Hinput in Hin. discriminate.
+  - exists [EndOfInput], [], mid. split; [exact Hmid |].
+    apply serves_end; auto.
+  - exists [ReadError], [], mid. split; [exact Hmid |].
+    apply serves_read_error; auto.
+  - pose proof Hread as [_ [_ Hin]]. rewrite Hinput in Hin.
+    injection Hin as Hbyte Hrest. subst b.
+    destruct (Hwrites mid byte Hmid) as [ok [next [Hnext Hwrite]]].
+    destruct ok.
+    + pose proof Hwrite as [_ [Hremaining _]].
+      destruct (IH next Hnext (eq_trans Hremaining (eq_sym Hrest)))
+        as [reads [writes [final [Hfinal Hserves]]]].
+      exists (NextByte byte :: reads), (true :: writes), final. split; [exact Hfinal |].
+      eapply serves_byte; eauto.
+    + exists [NextByte byte], [false], next. split; [exact Hnext |].
+      eapply serves_write_error; eauto.
+  - destruct Hread as [_ [_ [Hin _]]]. rewrite Hinput in Hin. discriminate.
+  - exists [ReadError], [], mid. split; [exact Hmid |].
+    apply serves_read_error; auto.
+Qed.
+
+Lemma lfill_terminal_inv n (hole : lholed n) es :
+  lfill hole es = [] \/ lfill hole es = [AI_trap] -> es = [] \/ es = [AI_trap].
+Proof.
+  destruct hole as [prefix suffix | n prefix arity tail inner suffix];
+    destruct prefix as [| v prefix]; simpl; intros H.
+  - destruct es as [| e es]; [now left |].
+    destruct H as [H | H]; [discriminate |].
+    injection H as <- H. apply app_eq_nil in H as [-> _]. now right.
+  - destruct v as [num | vec | ref]; try destruct ref; destruct H; discriminate.
+  - destruct H; discriminate.
+  - destruct v as [num | vec | ref]; try destruct ref; destruct H; discriminate.
+Qed.
+
+Lemma lfill_nonempty n (hole : lholed n) es :
+  es <> [] -> lfill hole es <> [].
+Proof.
+  destruct hole as [prefix suffix | n prefix arity tail inner suffix]; destruct prefix;
+    destruct es; simpl; congruence.
+Qed.
+
+Lemma terminal_instructions hs s f code :
+  code = [] \/ code = [AI_trap] -> terminal (hs, s, f, code).
+Proof.
+  intros Hcode [[[hs' s'] f'] code'] Hstep.
+  unfold reduce_tuple in Hstep.
+  induction Hstep; try solve [destruct Hcode; discriminate].
+  all: try solve [
+    rewrite properties.cat_app in Hcode;
+    destruct Hcode as [Hnil | Htrap];
+    [apply app_eq_nil in Hnil as [_ Hnil]; discriminate
+    | apply app_eq_unit in Htrap as [[_ Hlast] | [_ Hlast]]; discriminate]].
+  - inversion H; subst; try solve
+      [destruct Hcode; discriminate
+      | match type of Hcode with
+        | context [?prefix ++ _] => destruct prefix; destruct Hcode; discriminate
+        end].
+    destruct Hcode as [Hnil | Htrap].
+    + eapply (lfill_nonempty _ _ [AI_trap]); [discriminate | eassumption].
+    + contradiction.
+  - apply IHHstep. apply (lfill_terminal_inv _ lh). now rewrite H.
+Qed.
+
+Lemma prefix_transitive x y z : prefix x y -> prefix y z -> prefix x z.
+Proof. intros [r ->] [t ->]. exists (r ++ t). now rewrite List.app_assoc. Qed.
+
+Lemma stdout_step stdout : host_stdout_append stdout ->
+  forall x y, reduce_tuple x y -> prefix (config_stream stdout x) (config_stream stdout y).
+Proof.
+  intros Happend [[[hs s] f] code] [[[hs' s'] f'] code'] Hstep.
+  unfold reduce_tuple in Hstep. cbn [config_stream].
+  induction Hstep; try solve [exists []; now rewrite List.app_nil_r].
+  all: eauto.
+Qed.
+
+Lemma prefix_runs stdout :
+  (forall x y, reduce_tuple x y -> prefix (config_stream stdout x) (config_stream stdout y)) ->
+  forall x y, reduce_trans x y -> prefix (config_stream stdout x) (config_stream stdout y).
+Proof.
+  intros Hstep x y Hrun. induction Hrun.
+  - now apply Hstep.
+  - exists []. now rewrite List.app_nil_r.
+  - eapply prefix_transitive; eassumption.
+Qed.
+
+Lemma cat_command_total : command_total root_module cat_module.
+Proof.
+  intros stdin stdout exit_code ready root_inst cat_inst adapter_read adapter_write
+    root_read root_write copy start fail Hread Hwrite Hcopy Hstart
+    Hcommand Hlinked Hreads Hwrites Hrunning Hexits Happend q caller Hready.
+  cbn zeta. intro Hunique.
+  destruct (ready_serves stdin stdout adapter_read adapter_write _ ready Hlinked Hreads Hwrites
+    (stdin (fst q)) q Hready eq_refl)
+    as [reads [writes [mid [Hmid Hserves]]]].
+  destruct (cat_command_traces stdin stdout exit_code root_inst cat_inst adapter_read adapter_write
+    root_read root_write copy start fail Hread Hwrite Hcopy Hstart
+    q reads writes mid (Hcommand q Hready) Hserves (fun _ _ => Hexits mid Hmid))
+    as [outcome [final [_ [Hrun [Hstdout [Hprefix Hresult]]]]]].
+  exists outcome, final. cbn zeta.
+  assert (Hterminal : terminal (fst final, snd final, caller, entry_result outcome)).
+  { apply terminal_instructions. destruct outcome; cbn; auto. }
+  split; [exact Hterminal |]. split; [exact Hstdout |].
+  split; [destruct Hprefix as [rest Hrest]; now exists rest |].
+  split.
+  - destruct outcome; cbn in *; [| exact Hresult].
+    destruct Hresult as [-> [Heq Hempty]].
+    split; [symmetry; exact Heq | split; [exact Hempty | now apply Hrunning]].
+  - intros current Hcurrent.
+    destruct (deterministic_terminal_run reduce_tuple _ _ Hunique (Hrun caller) Hterminal current Hcurrent)
+      as [Htail Hacc].
+    split; [| now split].
+    destruct (prefix_runs stdout (stdout_step stdout Happend) _ _ Hcurrent) as [bytes Hbytes].
+    destruct (prefix_runs stdout (stdout_step stdout Happend) _ _ Htail) as [tail Htail_bytes].
+    change (stdout (fst final) = config_stream stdout current ++ tail) in Htail_bytes.
+    change (config_stream stdout current = stdout (fst q) ++ bytes) in Hbytes.
+    rewrite Hstdout, Hbytes, <- List.app_assoc in Htail_bytes.
+    apply app_inv_head in Htail_bytes.
+    exists bytes. split; [exact Hbytes |].
+    apply (prefix_transitive bytes (written outcome) (stdin (fst q))).
+    + now exists tail.
+    + exact Hprefix.
+Qed.
+
 End Execution.
 
-Theorem artifact_accepted : CatContract.accepted artifact_bytes cat_bytes.
+Section Instantiation.
+Context {hfc : host_function_class} {memory : BlockUpdateMemory}
+        {runtime : @host hfc memory}.
+
+Lemma cat_command_instantiates : command_instantiates root_module cat_module.
+Proof.
+  intros hs read write count byte fail.
+  do 4 eexists. exists 5%N, 6%N, 9%N, 10%N.
+  split.
+  - eapply interp_instantiate_sound.interp_instantiate_imp_instantiate
+      with (hs := hs) (hs' := hs) (str := "").
+    vm_compute. reflexivity.
+  - split.
+    + eapply interp_instantiate_sound.interp_instantiate_imp_instantiate
+        with (hs := hs) (hs' := hs) (str := "").
+      vm_compute. reflexivity.
+    + repeat split.
+      * exists [0%N; 1%N; 2%N; 3%N], [5%N; 6%N; 7%N; 8%N].
+        split; [reflexivity |]. split.
+        -- cbn [root_module mod_imports].
+           repeat apply Forall2_cons; try apply Forall2_nil;
+             (split; [eexists; reflexivity |
+               intros _; split; intro Hname;
+               first [reflexivity | vm_compute in Hname; discriminate]]).
+        -- repeat (apply Forall2_cons; [eexists; split; reflexivity | ]).
+           apply Forall2_nil.
+      * exists [5%N; 6%N; 4%N], [9%N; 10%N]. split; [reflexivity |]. split.
+        -- { apply Forall2_cons; [| apply Forall2_cons; [| apply Forall2_cons; [| apply Forall2_nil]]].
+           all: split; [eexists; reflexivity |].
+           all: split.
+           all: unfold cat_imports.
+           all: first
+             [ intros Hm; split; intro Hn;
+               first [reflexivity | vm_compute in Hm; discriminate | vm_compute in Hn; discriminate]
+             | intros Hm Hn;
+               first [reflexivity | vm_compute in Hm; discriminate | vm_compute in Hn; discriminate] ]. }
+        -- repeat (apply Forall2_cons; [eexists; split; reflexivity | ]).
+           apply Forall2_nil.
+      * exists 4%N. split; [left; reflexivity | reflexivity].
+      * exists 5%N. split; [right; left; reflexivity | reflexivity].
+      * exists 3%N. split; [left; reflexivity | reflexivity].
+      * exists 4%N. split; [right; left; reflexivity | reflexivity].
+Qed.
+End Instantiation.
+
+Lemma copy_accepted : CatContract.accepted artifact_bytes cat_bytes.
 Proof.
   exists root_module, cat_module.
   split; [exact root_decodes |]. split; [exact cat_decodes |].
   intros hfc memory runtime.
   split; [apply cat_is_linkable |].
   split; [apply cat_copies_traces | apply cat_copies_stdin].
+Qed.
+
+Theorem artifact_accepted :
+  CatContract.command_accepted artifact_bytes cat_bytes adapter_bytes.
+Proof.
+  split; [exact copy_accepted |].
+  exists root_module, cat_module.
+  refine (ex_intro _ _ _).
+  split; [exact root_decodes |]. split; [exact cat_decodes |].
+  split; [vm_compute; reflexivity |].
+  intros hfc memory runtime. split; [apply cat_command_instantiates |].
+  split; [apply cat_command_traces | apply cat_command_total].
 Qed.
 
 Print Assumptions artifact_accepted.

@@ -18,13 +18,19 @@ case $# in
     0)
         wasm-tools parse "$root/root.wat" -o "$work/root.wasm"
         wasm-tools parse "$here/cat.wat" -o "$work/cat.wasm"
+        wasm-tools parse "$root/wasi-p1.wat" -o "$work/wasi-p1.wasm"
         ;;
-    2)
+    2|3)
         cp "$1" "$work/root.wasm"
         cp "$2" "$work/cat.wasm"
+        if [ "$#" -eq 3 ]; then
+            cp "$3" "$work/wasi-p1.wasm"
+        else
+            wasm-tools parse "$root/wasi-p1.wat" -o "$work/wasi-p1.wasm"
+        fi
         ;;
     *)
-        printf 'Usage: verify.sh [root.wasm cat.wasm]\n' >&2
+        printf 'Usage: verify.sh [root.wasm cat.wasm [wasi-p1.wasm]]\n' >&2
         exit 2
         ;;
 esac
@@ -56,6 +62,7 @@ embed() {
     printf '%s\n' 'From Stdlib Require Import List Strings.Byte.' 'Import ListNotations.'
     embed root.wasm artifact_bytes
     embed cat.wasm cat_bytes
+    embed wasi-p1.wasm adapter_bytes
 } > proof/ArtifactBytes.v
 
 set -- -R "$theories" Wasm -Q spec Specs -Q proof RootIO

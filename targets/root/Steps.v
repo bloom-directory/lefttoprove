@@ -1,4 +1,5 @@
 From Stdlib Require Import List NArith Bool Relations.Relation_Operators.
+From Stdlib Require Import Relations.Operators_Properties.
 From mathcomp Require ssrbool ssrnat seq.
 From Wasm Require Import operations opsem.
 
@@ -238,3 +239,57 @@ Proof.
 Qed.
 
 End Steps.
+
+Section TerminalRuns.
+Context {State : Type} (step : State -> State -> Prop).
+Let reaches := clos_refl_trans State step.
+
+(* A finite witness to a terminal state suffices for all executions only
+   when successors are unique on the reachable part of the transition
+   system. Accessibility is over successors, and rules out infinite runs. *)
+Lemma deterministic_terminal_run start finish :
+  (forall x y z, reaches start x -> step x y -> step x z -> y = z) ->
+  reaches start finish ->
+  (forall y, ~ step finish y) ->
+  forall current, reaches start current ->
+    reaches current finish /\ Acc (fun y x => step x y) current.
+Proof.
+  intros Hunique Hrun Hterminal.
+  assert (Htail : forall x, reaches start x -> reaches x finish ->
+    forall y, step x y -> reaches y finish).
+  {
+    intros x Hreach Hfinish y Hxy.
+    apply clos_rt_rt1n in Hfinish.
+    destruct Hfinish as [| z end' Hxz Hrest].
+    - exfalso. exact (Hterminal y Hxy).
+    - assert (y = z) by (eapply Hunique; eassumption).
+      subst. now apply clos_rt1n_rt.
+  }
+  assert (Hacc : forall x, reaches start x -> reaches x finish ->
+    Acc (fun y x => step x y) x).
+  {
+    intros x Hreach Hfinish. apply clos_rt_rt1n in Hfinish.
+    induction Hfinish as [x | x y z Hxy Hrest IH].
+    - constructor. intros y Hy. exfalso. exact (Hterminal y Hy).
+    - constructor. intros next Hnext.
+      assert (next = y) by (eapply Hunique; eassumption).
+      subst next. apply IH; try assumption. eapply rt_trans with (y := x); [exact Hreach | exact (rt_step _ _ _ _ Hxy)].
+  }
+  intros current Hreach.
+  assert (Hfinish : reaches current finish).
+  {
+    pose proof (clos_rt_rt1n _ _ _ _ Hreach) as Hprefix.
+    assert (forall x y, clos_refl_trans_1n State step x y ->
+      reaches start x -> reaches x finish -> reaches y finish) as Hfollow.
+    {
+      intros x y Hxy. induction Hxy as [a | a b c Hab Hbc IH]; intros Ha Hf.
+      - exact Hf.
+      - apply IH.
+        + eapply rt_trans with (y := a); [exact Ha | exact (rt_step _ _ _ _ Hab)].
+        + eapply Htail; eassumption.
+    }
+    eapply Hfollow; [exact Hprefix | apply rt_refl | exact Hrun].
+  }
+  split; [exact Hfinish | now apply Hacc].
+Qed.
+End TerminalRuns.

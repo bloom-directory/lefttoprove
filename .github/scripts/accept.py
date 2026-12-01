@@ -194,7 +194,8 @@ def prepare(work, config, name, trusted, submission):
     for file_name, path in proof_sources(submission, target).items():
         shutil.copyfile(path, work / "proof" / file_name)
     for item in target["artifacts"]:
-        shutil.copyfile(regular_file(submission / item["wat"]), work / "wat" / f"{item['name']}.wat")
+        source = trusted if item.get("from_base", False) else submission
+        shutil.copyfile(regular_file(source / item["wat"]), work / "wat" / f"{item['name']}.wat")
     (work / "trusted" / "Accept.v").write_text(accept_file(config, target))
     (work / "run.sh").write_text(driver(config, target))
 

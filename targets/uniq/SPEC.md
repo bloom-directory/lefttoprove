@@ -9,10 +9,10 @@ The first profile is `uniq` with no options in the C locale, reading stdin and w
 A submission is accepted when this theorem replays, with exactly this type:
 
 ```coq
-Theorem artifact_accepted : UniqContract.accepted root_bytes uniq_bytes.
+Theorem artifact_accepted : UniqContract.accepted artifact_bytes uniq_bytes.
 ```
 
-`root_bytes` is the assembled `targets/root/root.wat` and `uniq_bytes` is the submitted `uniq.wasm`. `accepted` is closed: [Contract.v](Contract.v) defines everything it mentions, so a proof can't choose its own run relation, host model or linking assumptions. It says:
+`artifact_bytes` is the assembled `targets/root/root.wat` and `uniq_bytes` is the submitted `uniq.wasm`. `accepted` is closed: [Contract.v](Contract.v) defines everything it mentions, so a proof can't choose its own run relation, host model or linking assumptions. It says:
 
 - **Decoding.** WasmCert decodes both artifacts.
 - **Interface.** `uniq.wasm` exports a function `uniq` with no parameters and no results. It reads stdin by importing `root.read_byte` and writes stdout by importing `root.write_byte`.

@@ -20,12 +20,19 @@ Build the pinned WasmCert checkout as described in the [root README](../root/REA
 WASMCERT=/path/to/WasmCert-Rocq ./targets/cat/verify.sh
 ```
 
-The script assembles and embeds `root.wasm` and `cat.wasm`, compiles both contracts, the step lemmas and both proofs, prints their assumptions, and independently checks the compiled libraries. When assembly and Rocq run separately, pass both binaries as arguments in that order.
+The script embeds and decodes `root.wasm`, `cat.wasm`, and the trusted `wasi-p1.wasm` adapter. It compiles both contracts and proofs, prints their assumptions, and independently checks the libraries. To replay already assembled modules, pass those three binaries in that order.
 
 ## What the proof covers
 
-`artifact_accepted` in [Cat.v](Cat.v) proves `CatContract.accepted` for the assembled `root.wasm` and `cat.wasm`. The statement and what it pins are in the [SPEC](SPEC.md#first-milestone-copying-through-root). The proof checks that WasmCert decodes `cat.wasm`, and uses root's forwarding lemmas for every call to `root`. For each host trace it constructs a finite execution of the exported `copy` loop. At EOF the loop returns 0 and appends the original input to stdout in order. On a read or write failure it returns 1 and appends the prefix written before the failure, matching `copy_spec`. For finite stdin and a host whose calls succeed, it builds such a trace, so `copy` returns 0 with all of stdin on stdout.
+`artifact_accepted` in [Cat.v](Cat.v) proves `CatContract.command_accepted`.
+It includes the original `copy` loop proof, and reuses that proof at the actual
+`_start` export. Under the modeled I/O and exit behavior, a successful copy
+returns from `_start`; an I/O failure marks exit status 1 and preserves the
+prefix already emitted. With unique successors on reachable states and
+append-only stdout, the theorem proves prefix safety at every reachable
+state and termination of every maximal execution.
 
-The replay uses WasmCert's experimental decoder and reports its upstream transitive assumptions, which include classical logic, functional extensionality and abstract SIMD functions. The proved bodies contain no SIMD, and the proofs introduce no local axioms.
-
-The Wasmtime checks cover the Preview 1 adapter, binary input, EOF, and injected read and write errors. The machine-checked boundary ends at `copy`'s returned status. The `_start` shim's mapping to process exit and the Preview 1 adapter's host behaviour are tested. The buffered profile and the full WASI 0.2 profile are still open.
+The [contract](SPEC.md#command-entry) explains the linking, host, and runtime
+assumptions. The Preview 1 adapter is pinned and decoded, and its behavior
+remains a trusted dependency. The replay reports the upstream Rocq and
+WasmCert assumptions. The full buffered profile is still open.

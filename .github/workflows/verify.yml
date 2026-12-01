@@ -60,8 +60,8 @@ jobs:
             sh -ec 'work=$(mktemp -d); tar -xf - -C "$work"; cd "$work"; exec opam exec -- sh "$1"' \
             sh "targets/$TARGET/verify.sh"
       # The acceptance check runs the base branch's checker, targets.json,
-      # allowlist and Contract.v files. Only the proof sources and .wat files
-      # come from the pull request.
+      # allowlist, contracts and any registered trusted runtime dependencies.
+      # Candidate proof sources and Wasm artifacts come from the pull request.
       - name: Check the ${{ steps.submission.outputs.target }} proof against its contract
         if: steps.submission.outputs.kind == 'proof'
         env:

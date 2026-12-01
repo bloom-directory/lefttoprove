@@ -9,10 +9,10 @@ The first profile is stdin-only `wc -l -c` in the C locale, with stdin connected
 A submission is accepted when this theorem replays, with exactly this type:
 
 ```coq
-Theorem artifact_accepted : WcContract.accepted root_bytes wc_bytes.
+Theorem artifact_accepted : WcContract.accepted artifact_bytes wc_bytes.
 ```
 
-`root_bytes` is the assembled `targets/root/root.wat` and `wc_bytes` is the submitted `wc.wasm`. `accepted` is closed: [Contract.v](Contract.v) defines everything it mentions, so a proof can't choose its own run relation, host model or linking assumptions. It says:
+`artifact_bytes` is the assembled `targets/root/root.wat` and `wc_bytes` is the submitted `wc.wasm`. `accepted` is closed: [Contract.v](Contract.v) defines everything it mentions, so a proof can't choose its own run relation, host model or linking assumptions. It says:
 
 - **Decoding.** WasmCert decodes both artifacts.
 - **Interface.** `wc.wasm` exports a function `count` with no parameters that returns two `i32` values, the line count and then the byte count. It reads stdin by importing `root.read_byte`.

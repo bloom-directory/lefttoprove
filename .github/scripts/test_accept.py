@@ -87,9 +87,25 @@ class GenerationTests(unittest.TestCase):
     def test_accept_requires_the_exact_type(self):
         text = accept["accept_file"](self.config, self.cat)
         self.assertIn(
-            "constr_eq found (Specs.CatContract.accepted "
-            "RootIO.ArtifactBytes.artifact_bytes RootIO.ArtifactBytes.cat_bytes)", text)
+            "constr_eq found (Specs.CatContract.command_accepted "
+            "RootIO.ArtifactBytes.artifact_bytes RootIO.ArtifactBytes.cat_bytes "
+            "RootIO.ArtifactBytes.adapter_bytes)", text)
         self.assertIn("Print Assumptions accepted_proof.", text)
+
+    def test_trusted_adapter_comes_from_base(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            trusted = root / "base"
+            submission = root / "submission"
+            work = root / "work"
+            shutil.copytree(REPO / "targets", trusted / "targets")
+            shutil.copytree(REPO / "targets", submission / "targets")
+            work.mkdir()
+            wat = Path("targets/root/wasi-p1.wat")
+            (submission / wat).write_text("(module)")
+            accept["prepare"](work, self.config, "cat", trusted, submission)
+            self.assertEqual((work / "wat/adapter_bytes.wat").read_bytes(),
+                             (trusted / wat).read_bytes())
 
     def test_submission_output_goes_to_stderr(self):
         script = accept["driver"](self.config, self.cat)
