@@ -57,5 +57,193 @@
     "adapter": "none",
     "exit_status": 134,
     "note": "A trap is not a command status. Wasmtime exits with 134. Commands must call exit rather than trap to report failure."
+  },
+  {
+    "name": "read an empty file",
+    "milestone": "root.preopens",
+    "start": "fio 0 empty.txt",
+    "stdoutHex": "",
+    "exit_status": 0
+  },
+  {
+    "name": "read NUL bytes",
+    "milestone": "root.preopens",
+    "start": "fio 0 nul.bin",
+    "stdoutHex": "006100",
+    "exit_status": 0
+  },
+  {
+    "name": "read a nested path",
+    "milestone": "root.preopens",
+    "start": "fio 0 sub/inner.txt",
+    "stdoutHex": "696e6e65720a",
+    "exit_status": 0
+  },
+  {
+    "name": "read through a symlink inside the preopen",
+    "milestone": "root.preopens",
+    "start": "fio 0 link",
+    "stdoutHex": "696e6e65720a",
+    "exit_status": 0,
+    "note": "link -> sub/inner.txt"
+  },
+  {
+    "name": "missing file",
+    "milestone": "root.preopens",
+    "start": "fio 0 nope.txt",
+    "stdoutHex": "",
+    "exit_status": 11,
+    "note": "open_arg returns -1 (NotFound)"
+  },
+  {
+    "name": "missing parent directory",
+    "milestone": "root.preopens",
+    "start": "fio 0 nodir/x",
+    "stdoutHex": "",
+    "exit_status": 11,
+    "note": "open_arg returns -1 (NotFound)"
+  },
+  {
+    "name": "no read permission",
+    "milestone": "root.preopens",
+    "start": "fio 0 noperm.txt",
+    "stdoutHex": "",
+    "exit_status": 12,
+    "note": "mode 000; open_arg returns -2 (Denied)"
+  },
+  {
+    "name": "symlink out of the preopen",
+    "milestone": "root.preopens",
+    "start": "fio 0 escape",
+    "stdoutHex": "",
+    "exit_status": 12,
+    "note": "escape -> /etc/hosts; the host refuses, open_arg returns -2 (Denied)"
+  },
+  {
+    "name": "absolute path",
+    "milestone": "root.preopens",
+    "start": "fio 0 /etc/hosts",
+    "stdoutHex": "",
+    "exit_status": 13,
+    "note": "outside path_ok; open_arg returns -3 (BadPath)"
+  },
+  {
+    "name": "parent component",
+    "milestone": "root.preopens",
+    "start": "fio 0 ../x",
+    "stdoutHex": "",
+    "exit_status": 13,
+    "note": "outside path_ok"
+  },
+  {
+    "name": "dot component",
+    "milestone": "root.preopens",
+    "start": "fio 0 ./empty.txt",
+    "stdoutHex": "",
+    "exit_status": 13,
+    "note": "outside path_ok"
+  },
+  {
+    "name": "empty component",
+    "milestone": "root.preopens",
+    "start": "fio 0 sub//inner.txt",
+    "stdoutHex": "",
+    "exit_status": 13,
+    "note": "outside path_ok"
+  },
+  {
+    "name": "trailing slash",
+    "milestone": "root.preopens",
+    "start": "fio 0 sub/",
+    "stdoutHex": "",
+    "exit_status": 13,
+    "note": "outside path_ok"
+  },
+  {
+    "name": "empty path",
+    "milestone": "root.preopens",
+    "start": "fio 0 ''",
+    "stdoutHex": "",
+    "exit_status": 13,
+    "note": "outside path_ok"
+  },
+  {
+    "name": "absent argument",
+    "milestone": "root.preopens",
+    "start": "fio 0",
+    "stdoutHex": "",
+    "exit_status": 13,
+    "note": "argument 1 is absent; open_arg returns -3 (BadPath)"
+  },
+  {
+    "name": "no preopen",
+    "milestone": "root.preopens",
+    "start": "fio 0 empty.txt",
+    "stdoutHex": "",
+    "exit_status": 14,
+    "note": "run without --dir; open_arg returns -4 (NoPreopen)"
+  },
+  {
+    "name": "directory opened for reading",
+    "milestone": "root.preopens",
+    "start": "fio 0 adir",
+    "stdoutHex": "",
+    "exit_status": 15,
+    "note": "not a regular file; open_arg returns -5 (OpenFailed)"
+  },
+  {
+    "name": "unknown mode",
+    "milestone": "root.preopens",
+    "start": "fio 7 empty.txt",
+    "stdoutHex": "",
+    "exit_status": 15,
+    "note": "mode 7; open_arg returns -5 (OpenFailed)"
+  },
+  {
+    "name": "write creates a file",
+    "milestone": "root.preopens",
+    "start": "fio 1 new.txt",
+    "stdinHex": "616263",
+    "exit_status": 0,
+    "file": "new.txt",
+    "fileHex": "616263"
+  },
+  {
+    "name": "write truncates a file",
+    "milestone": "root.preopens",
+    "start": "fio 1 trunc.txt",
+    "stdinHex": "7879",
+    "exit_status": 0,
+    "file": "trunc.txt",
+    "fileHex": "7879",
+    "note": "trunc.txt held 'old contents\\n'"
+  },
+  {
+    "name": "append",
+    "milestone": "root.preopens",
+    "start": "fio 2 app.txt",
+    "stdinHex": "6364",
+    "exit_status": 0,
+    "file": "app.txt",
+    "fileHex": "61626364",
+    "note": "app.txt held 'ab'"
+  },
+  {
+    "name": "write a read-only file",
+    "milestone": "root.preopens",
+    "start": "fio 1 ro.txt",
+    "stdinHex": "7a7a",
+    "exit_status": 12,
+    "file": "ro.txt",
+    "fileHex": "726f",
+    "note": "mode 444; open_arg returns -2 (Denied); the file is unchanged"
+  },
+  {
+    "name": "write a directory",
+    "milestone": "root.preopens",
+    "start": "fio 1 adir",
+    "stdinHex": "71",
+    "exit_status": 15,
+    "note": "open_arg returns -5 (OpenFailed)"
   }
 ]
