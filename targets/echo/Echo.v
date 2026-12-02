@@ -26,16 +26,17 @@ Definition operand_type := Tf [T_num T_i32] [].
 (* write_operand: copy operand `arg`'s bytes to stdout, until root's argument
    interface answers -1 at the end of the operand. Its frame holds the
    operand index, the position inside the operand, and the byte just read. *)
+Definition wo_inner : expr :=
+  [ BI_local_get 0%N; BI_local_get 1%N; BI_call 1%N; BI_local_set 2%N;
+    BI_local_get 2%N; literal 255; BI_relop T_i32 (Relop_i (ROI_gt SX_U));
+    BI_br_if 1%N;
+    BI_local_get 2%N; BI_call 2%N; BI_drop;
+    BI_local_get 1%N; literal 1; BI_binop T_i32 (Binop_i BOI_add);
+    BI_local_set 1%N;
+    BI_br 0%N ].
+
 Definition write_operand_body : expr :=
-  [ BI_block empty_block
-      [ BI_loop empty_block
-          [ BI_local_get 0%N; BI_local_get 1%N; BI_call 1%N; BI_local_set 2%N;
-            BI_local_get 2%N; literal 255; BI_relop T_i32 (Relop_i (ROI_gt SX_U));
-            BI_br_if 1%N;
-            BI_local_get 2%N; BI_call 2%N; BI_drop;
-            BI_local_get 1%N; literal 1; BI_binop T_i32 (Binop_i BOI_add);
-            BI_local_set 1%N;
-            BI_br 0%N ] ] ].
+  [ BI_block empty_block [BI_loop empty_block wo_inner] ].
 
 Definition write_operand_code : module_func :=
   {| modfunc_type := BinNums.Npos (BinNums.xI BinNums.xH);
@@ -233,6 +234,61 @@ Section Execution.
 Context {hfc : host_function_class} {memory : BlockUpdateMemory}
         {runtime : @host hfc memory}.
 
+(* The host, the instances, the addresses and the exports the statement
+   fixes. *)
+Variables (adapter_read adapter_write adapter_count adapter_byte : funcaddr).
+Variables (root_count root_byte root_write : funcaddr).
+Variables (root_inst echo_inst : moduleinst).
+Variables (entry : funcaddr).
+Variable Hcount_export : exported root_module root_inst "arg_count" root_count.
+Variable Hbyte_export : exported root_module root_inst "arg_byte" root_byte.
+Variable Hwrite_export : exported root_module root_inst "write_byte" root_write.
+Variable Hecho_export : exported echo_module echo_inst "echo" entry.
+
+(* root's linking in the two forms its forwarding lemmas ask for. *)
+Lemma root_arg_link (s : store_record) :
+  linked s root_module root_inst
+    (root_all_imports adapter_read adapter_write adapter_count adapter_byte) ->
+  linked s root_module root_inst (root_arg_imports adapter_count adapter_byte).
+Proof.
+  intro H. eapply linked_weaken; [| exact H].
+  intros module_name import_name address Hrw Hmodule.
+  exact (proj2 Hrw Hmodule).
+Qed.
+
+Lemma root_io_link (s : store_record) :
+  linked s root_module root_inst
+    (root_all_imports adapter_read adapter_write adapter_count adapter_byte) ->
+  linked s root_module root_inst (root_imports adapter_read adapter_write).
+Proof.
+  intro H. eapply linked_weaken; [| exact H].
+  intros module_name import_name address Hrw Hmodule.
+  exact (proj1 Hrw Hmodule).
+Qed.
+
+(* The linking of both instances, in a state. *)
+Definition echo_good (q : machine) : Prop :=
+  echo_linked root_module echo_module root_inst echo_inst
+    adapter_read adapter_write adapter_count adapter_byte
+    root_count root_byte root_write q.
+
+(* The contract's host model answers with count_call, byte_call and
+   write_call, each in terms of the operand list and the adapter address.
+   They take those as arguments, so the events do too. *)
+Definition count_event (stdout : host_state -> list Byte.byte)
+    (operands : list (list Byte.byte))
+    (q q' : machine) : Prop :=
+  echo_good q /\ count_call stdout operands adapter_count q q'.
+
+Definition byte_event (stdout : host_state -> list Byte.byte)
+    (operands : list (list Byte.byte))
+    (q : machine) (index position : I32.int) (q' : machine) : Prop :=
+  echo_good q /\ byte_call stdout operands adapter_byte q index position q'.
+
+Definition write_event (stdout : host_state -> list Byte.byte)
+    (q : machine) (b : Byte.byte) (q' : machine) : Prop :=
+  echo_good q /\ write_call stdout adapter_write q b q'.
+
 Definition relop (op : relop_i) : basic_instruction := BI_relop T_i32 (Relop_i op).
 Definition binop (op : binop_i) : basic_instruction := BI_binop T_i32 (Binop_i op).
 Definition num (v : I32.int) : value := VAL_num (VAL_int32 v).
@@ -365,7 +421,7 @@ Qed.
 
 (* --- write_operand's loop --- *)
 
-Definition wo_loop := BI_loop empty_block write_operand_body.
+Definition wo_loop := BI_loop empty_block wo_inner.
 
 Definition wo_exit_hole : lholed 1 := LH_rec [] 0 [] (LH_base [] []) [].
 Definition wo_loop_hole : lholed 2 :=
@@ -375,7 +431,7 @@ Definition in_wo (es : list administrative_instruction) : list administrative_in
   lfill wo_loop_hole es.
 
 Lemma wo_unroll q f :
-  reduce_trans (at_code q f enter_wo) (at_code q f (in_wo (run_code [] write_operand_body))).
+  reduce_trans (at_code q f enter_wo) (at_code q f (in_wo (run_code [] wo_inner))).
 Proof.
   apply rt_step.
   eapply r_label with (lh := wo_exit_hole) (es := [AI_basic wo_loop]).
@@ -395,16 +451,109 @@ Proof.
   - reflexivity.
 Qed.
 
-Lemma wo_exit q f :
-  reduce_trans (at_code q f (in_wo (run_code [] [BI_br 1%N]))) (at_code q f []).
+Lemma wo_exit q f rest :
+  reduce_trans (at_code q f (in_wo (run_code [] (BI_br 1%N :: rest)))) (at_code q f []).
 Proof.
   apply rt_step.
   eapply r_label with (lh := LH_base [] []).
   - apply r_simple.
     eapply rs_br with (vs := []) (i := 1)
-      (lh := LH_rec [] 0 [AI_basic wo_loop] (LH_base [] []) []); reflexivity.
+      (lh := LH_rec [] 0 [AI_basic wo_loop] (LH_base [] (to_e_list rest ++ [])) []); reflexivity.
   - reflexivity.
   - reflexivity.
 Qed.
+
+(* --- the i32 arithmetic the proof needs --- *)
+
+Definition small (n : nat) : Prop := (Z.of_nat n < 4294967296)%Z.
+
+Lemma word_cnt n : word (cnt n) = num (cnt n).
+Proof. reflexivity. Qed.
+
+Lemma cnt_succ n : I32.add (cnt n) I32.one = cnt (S n).
+Proof.
+  unfold cnt. rewrite I32.add_unsigned. apply I32.eqm_samerepr.
+  rewrite Nat2Z.inj_succ, <- Z.add_1_r.
+  apply I32.eqm_add; [apply I32.eqm_unsigned_repr_l, I32.eqm_refl | apply I32.eqm_refl].
+Qed.
+
+Lemma unsigned_cnt n : small n -> I32.unsigned (cnt n) = Z.of_nat n.
+Proof.
+  unfold small, cnt. intro H. apply I32.unsigned_repr.
+  assert (I32.max_unsigned = 4294967295%Z) as -> by reflexivity. lia.
+Qed.
+
+Lemma byte_in_range b :
+  wasm_bool (app_relop (Relop_i (ROI_gt SX_U)) (VAL_int32 (byte_word b)) (VAL_int32 (I32.repr 255)))
+  = I32.zero.
+Proof. destruct b; vm_compute; reflexivity. Qed.
+
+Lemma minus_one_gt_255 :
+  wasm_bool (app_relop (Relop_i (ROI_gt SX_U)) (VAL_int32 (I32.repr (-1))) (VAL_int32 (I32.repr 255)))
+  = I32.one.
+Proof. vm_compute. reflexivity. Qed.
+
+(* The host's answers, and the forwarding lemmas that reach them. *)
+
+Lemma call_root_byte (stdout : host_state -> list Byte.byte)
+    (operands : list (list Byte.byte))
+    q q' f (index position : I32.int) :
+  byte_event stdout operands q index position q' ->
+  reduce_trans (at_code q f (invocation root_byte [word index; word position]))
+               (at_code q' f [admin_word (I32.repr (arg_byte_result operands
+                                          (Z.to_N (Wasm_int.Int32.unsigned index))
+                                          (Z.to_N (Wasm_int.Int32.unsigned position))))]).
+Proof.
+  intros [Hgood Hcall].
+  eapply root_arg_byte_forwards;
+    [exact (root_arg_link (snd q) (proj1 Hgood)) | exact Hbyte_export |].
+  unfold byte_call in Hcall. exact (proj1 Hcall).
+Qed.
+
+Lemma call_root_write (stdout : host_state -> list Byte.byte)
+    q q' f (b : Byte.byte) :
+  write_event stdout q b q' ->
+  reduce_trans (at_code q f (invocation root_write [byte_value b]))
+               (at_code q' f [admin_word (I32.repr (write_result true))]).
+Proof.
+  intros [Hgood Hcall].
+  eapply root_write_forwards;
+    [exact (root_io_link (snd q) (proj1 Hgood)) | exact Hwrite_export |].
+  unfold write_call in Hcall. exact (proj1 Hcall).
+Qed.
+
+(* The host's answer at a position: the byte there, or -1 past the end. *)
+
+Lemma arg_byte_at (operands : list (list Byte.byte)) (arg pos : nat)
+    (op : list Byte.byte) (b : Byte.byte) :
+  nth_error operands arg = Some op ->
+  nth_error op pos = Some b ->
+  arg_byte_result operands (N.of_nat arg) (N.of_nat pos) = Z.of_N (Byte.to_N b).
+Proof.
+  intros Hop Hpos. unfold arg_byte_result.
+  rewrite Nat2N.id, Hop, Nat2N.id, Hpos. reflexivity.
+Qed.
+
+Lemma arg_byte_past_end (operands : list (list Byte.byte)) (arg : nat)
+    (op : list Byte.byte) :
+  nth_error operands arg = Some op ->
+  arg_byte_result operands (N.of_nat arg) (N.of_nat (List.length op)) = (-1)%Z.
+Proof.
+  intros Hop. unfold arg_byte_result.
+  rewrite Nat2N.id, Hop, Nat2N.id.
+  assert (Hn : nth_error op (List.length op) = @None Byte.byte)
+    by (apply (proj2 (nth_error_None op (List.length op))); apply Nat.le_refl).
+  rewrite Hn. reflexivity.
+Qed.
+
+(* The position as the host reads it: unsigned. *)
+Lemma unsigned_cnt_nat (n : nat) :
+  small n -> Z.to_N (Wasm_int.Int32.unsigned (cnt n)) = N.of_nat n.
+Proof.
+  intro H. rewrite unsigned_cnt by exact H.
+  destruct n as [| n]; [reflexivity |].
+  unfold Z.to_N, Z.of_nat. simpl. reflexivity.
+Qed.
+
 
 End Execution.
