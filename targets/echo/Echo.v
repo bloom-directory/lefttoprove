@@ -357,6 +357,7 @@ Proof.
   - simpl. rewrite rev_app_distr, v_to_e_list_app. now rewrite <- !List.app_assoc.
 Qed.
 
+
 (* The call rule in the run_code shape: the arguments are already on the
    value stack, and the call replaces them with the results. *)
 Lemma call_rule q q' f stack i a args results rest :
@@ -379,6 +380,42 @@ Proof.
   exact H.
 Qed.
 
+
+(* The i32 addition, and the lookup in an updated frame's locals. *)
+
+Lemma binop_rule q f stack a b op r rest :
+  app_binop (Binop_i op) (VAL_int32 a) (VAL_int32 b) = Some (VAL_int32 r) ->
+  reduce_trans (at_code q f (run_code (num b :: num a :: stack) (binop op :: rest)))
+    (at_code q f (run_code (num r :: stack) rest)).
+Proof.
+  intro H.
+  apply (local_step q f stack [num b; num a] [binop op] rest q f [num r]).
+  apply r_simple. eapply rs_binop_success; [reflexivity | exact H].
+Qed.
+
+Lemma add_rule q f stack a b rest :
+  reduce_trans (at_code q f (run_code (num b :: num a :: stack) (binop BOI_add :: rest)))
+    (at_code q f (run_code (num (I32.add a b) :: stack) rest)).
+Proof.
+  apply (binop_rule q f stack a b BOI_add (I32.add a b) rest).
+  reflexivity.
+Qed.
+
+Lemma set_nth_lookup {A} (d y : A) l n i :
+  n < List.length l ->
+  nth_error (seq.set_nth d l n y) i = if Nat.eqb i n then Some y else nth_error l i.
+Proof.
+  revert n i; induction l as [| x l IH]; intros [| n] [| i] Hn; simpl in *; try lia;
+    try reflexivity.
+  apply IH. lia.
+Qed.
+
+Lemma set_nth_length {A} (d y : A) l n :
+  n < List.length l -> List.length (seq.set_nth d l n y) = List.length l.
+Proof.
+  revert n; induction l as [| x l IH]; intros [| n] Hn; simpl in *; try lia; try reflexivity.
+  rewrite IH by lia. reflexivity.
+Qed.
 
 Lemma get_rule q f stack j v rest :
   lookup_N (f_locs f) j = Some v ->
