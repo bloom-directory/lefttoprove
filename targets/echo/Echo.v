@@ -357,6 +357,29 @@ Proof.
   - simpl. rewrite rev_app_distr, v_to_e_list_app. now rewrite <- !List.app_assoc.
 Qed.
 
+(* The call rule in the run_code shape: the arguments are already on the
+   value stack, and the call replaces them with the results. *)
+Lemma call_rule q q' f stack i a args results rest :
+  lookup_N (inst_funcs (f_inst f)) i = Some a ->
+  reduce_trans (at_code q f (invocation a args)) (at_code q' f (v_to_e_list results)) ->
+  reduce_trans (at_code q f (run_code (rev args ++ stack) (BI_call i :: rest)))
+               (at_code q' f (run_code (rev results ++ stack) rest)).
+Proof.
+  intros Ha Hcall.
+  eapply (step_then q f _ q f (v_to_e_list (rev stack) ++ invocation a args ++ to_e_list rest)).
+  { eapply r_label with (lh := LH_base (rev stack ++ args) (to_e_list rest))
+      (es := [AI_basic (BI_call i)]) (es' := [AI_invoke a]).
+    - apply r_call; exact Ha.
+    - unfold run_code. simpl. rewrite rev_app_distr, rev_involutive, !v_to_e_list_app.
+      now rewrite <- !List.app_assoc.
+    - unfold invocation. simpl. rewrite v_to_e_list_app. now rewrite <- !List.app_assoc. }
+  pose proof (lift_hole (LH_base (rev stack) (to_e_list rest)) _ _ _ _ _ _ Hcall) as H.
+  simpl in H.
+  unfold run_code. rewrite rev_app_distr, rev_involutive, v_to_e_list_app, <- List.app_assoc.
+  exact H.
+Qed.
+
+
 Lemma get_rule q f stack j v rest :
   lookup_N (f_locs f) j = Some v ->
   reduce_trans (at_code q f (run_code stack (BI_local_get j :: rest)))
