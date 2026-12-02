@@ -1,0 +1,12 @@
+{
+  "milestones": [
+    {
+      "id": "basename.basenames",
+      "title": "Pathname basename",
+      "summary": "Read one pathname and an optional suffix from argv, emit the final component with matching suffix removal and LF, then report success through root.exit.",
+      "statement": "basenames",
+      "theorem": "basenames_accepted",
+      "requires": ["root.io", "root.exit"]
+    }
+  ]
+}
