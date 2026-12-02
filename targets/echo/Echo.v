@@ -553,6 +553,66 @@ Lemma minus_one_gt_255 :
   = I32.one.
 Proof. vm_compute. reflexivity. Qed.
 
+(* echo's own loop, and the separator's nested block inside it.
+
+   echo's body is: call arg_count into local 0; a block around the loop; and
+   after the block the LF. So the block's continuation is the LF write, and
+   the separator is a block nested inside the loop body — one level deeper
+   than write_operand's holes. *)
+
+Definition echo_inner : expr :=
+  [ BI_local_get 1%N; BI_local_get 0%N; BI_relop T_i32 (Relop_i (ROI_ge SX_U));
+    BI_br_if 1%N;
+    BI_block empty_block
+      [ BI_local_get 1%N; BI_testop T_i32 TO_eqz; BI_br_if 0%N;
+        literal 32; BI_call 2%N; BI_drop ];
+    BI_local_get 1%N; BI_call 3%N;
+    BI_local_get 1%N; literal 1; BI_binop T_i32 (Binop_i BOI_add);
+    BI_local_set 1%N;
+    BI_br 0%N ].
+
+Definition echo_loop := BI_loop empty_block echo_inner.
+Definition echo_tail : expr := [ literal 10; BI_call 2%N; BI_drop ].
+
+Definition echo_exit_hole : lholed 1 := LH_rec [] 0 [] (LH_base [] []) (to_e_list echo_tail).
+Definition echo_loop_hole : lholed 2 :=
+  LH_rec [] 0 [] (LH_rec [] 0 [AI_basic echo_loop] (LH_base [] []) []) (to_e_list echo_tail).
+Definition enter_echo : list administrative_instruction := lfill echo_exit_hole [AI_basic echo_loop].
+Definition in_echo (es : list administrative_instruction) : list administrative_instruction :=
+  lfill echo_loop_hole es.
+
+Lemma echo_unroll q f :
+  reduce_trans (at_code q f enter_echo) (at_code q f (in_echo (run_code [] echo_inner))).
+Proof.
+  apply rt_step.
+  eapply r_label with (lh := echo_exit_hole) (es := [AI_basic echo_loop]).
+  - eapply r_loop with (vs := []) (t1s := []) (t2s := []); reflexivity.
+  - reflexivity.
+  - reflexivity.
+Qed.
+
+Lemma echo_repeat q f :
+  reduce_trans (at_code q f (in_echo (run_code [] [BI_br 0%N]))) (at_code q f enter_echo).
+Proof.
+  apply rt_step.
+  eapply r_label with (lh := echo_exit_hole).
+  - apply r_simple.
+    eapply rs_br with (vs := []) (lh := LH_base [] []) (i := 0); reflexivity.
+  - reflexivity.
+  - reflexivity.
+Qed.
+
+Lemma echo_exit q f :
+  reduce_trans (at_code q f (in_echo (run_code [] [BI_br 1%N]))) (at_code q f (to_e_list echo_tail)).
+Proof.
+  apply rt_step.
+  eapply r_label with (lh := LH_base [] (to_e_list echo_tail)).
+  - apply r_simple.
+    eapply rs_br with (vs := []) (i := 1)
+      (lh := LH_rec [] 0 [AI_basic echo_loop] (LH_base [] []) []); reflexivity.
+  - reflexivity.
+  - reflexivity.
+Qed.
 (* The host's answers, and the forwarding lemmas that reach them. *)
 
 Lemma call_root_byte (stdout : host_state -> list Byte.byte)
