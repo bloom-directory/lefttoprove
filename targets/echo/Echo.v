@@ -809,6 +809,38 @@ Qed.
 
 
 
+
+(* The call to root's arg_count, in the run_code shape: no arguments. *)
+Lemma call_root_count_run (stdout : host_state -> list Byte.byte)
+    (operands : list (list Byte.byte)) q q' f rest
+    (Hinst : f_inst f = echo_inst)
+    (Hcount : count_event stdout operands q q') :
+  reduce_trans
+    (at_code q f (run_code [] (BI_call 0%N :: rest)))
+    (at_code q' f
+      (run_code [num (I32.repr (arg_count_result operands))] rest)).
+Proof.
+  unfold count_event in Hcount.
+  destruct Hcount as [Hgood Hcall].
+  unfold count_call in Hcall.
+  destruct Hcall as [Hred Hstdout].
+  destruct (echo_funcs (snd q) echo_inst (proj2 Hgood)) as [oa [ob [oc Hfuncs]]].
+  assert (Hlookup : lookup_N (inst_funcs (f_inst f)) 0%N = Some root_count).
+  { rewrite Hinst, Hfuncs. reflexivity. }
+  unfold run_code. simpl.
+  replace (v_to_e_list (rev []) ++ to_e_list (BI_call 0%N :: rest))
+    with (v_to_e_list [] ++ v_to_e_list [] ++ AI_basic (BI_call 0%N) :: to_e_list rest)
+    by reflexivity.
+  eapply (prefix_call q q' f 0%N root_count [] []
+             [word (I32.repr (arg_count_result operands))] (to_e_list rest)).
+  - exact Hlookup.
+  - (* the call itself: root's arg_count forwards to the adapter *)
+    eapply root_arg_count_forwards.
+    + exact (root_arg_link (snd q) (proj1 Hgood)).
+    + exact Hcount_export.
+    + exact Hred.
+Qed.
+
 (* write_operand copies operand `arg`'s bytes to stdout, from position `pos`
    to the end of the operand, and stops there.
 
@@ -995,6 +1027,61 @@ Proof.
     apply rt_refl.
 Qed.
 
+
+
+
+(* The comparisons the echo loop makes on the count and the index. *)
+
+(* i32.eqz on a count: zero exactly when the number is zero. *)
+Lemma eqz_cnt n :
+  wasm_bool (app_testop_i i32m TO_eqz (VAL_int32 (cnt n))) = wasm_bool (n = 0).
+Proof.
+  unfold cnt. destruct n; reflexivity.
+Qed.
+
+(* i32.ge_u on two counts: at least when the first is at least the second,
+   provided both fit in an i32. *)
+Lemma ge_u_cnt n m :
+  small n -> small m ->
+  wasm_bool (app_relop (Relop_i (ROI_ge SX_U)) (VAL_int32 (cnt n)) (VAL_int32 (cnt m)))
+  = wasm_bool (n >= m).
+Proof.
+  unfold cnt. rewrite <- unsigned_cnt by assumption.
+  rewrite <- unsigned_cnt by assumption.
+  unfold small in *.
+  assert (H1 : I32.unsigned (I32.repr (Z.of_nat n)) = Z.of_nat n) by reflexivity.
+  assert (H2 : I32.unsigned (I32.repr (Z.of_nat m)) = Z.of_nat m) by reflexivity.
+  rewrite H1, H2.
+  (* the unsigned comparison of two values below the limit *)
+  destruct n as [| n]; destruct m as [| m]; simpl; try reflexivity.
+  - assert (I32.max_unsigned = 4294967295%Z) as -> by reflexivity. lia.
+  - assert (I32.max_unsigned = 4294967295%Z) as -> by reflexivity. lia.
+  - assert (I32.max_unsigned = 4294967295%Z) as -> by reflexivity. lia.
+Qed.
+
+(* The bytes echo writes for a suffix of the operand list, given that a
+   separator precedes it. The separator is written BEFORE the first operand
+   of the suffix except when the suffix is the whole list. *)
+Fixpoint echo_bytes (sep : bool) (ops : list (list Byte.byte)) : list Byte.byte :=
+  match ops with
+  | [] => []
+  | o :: r =>
+      (if sep then [] else [Byte.x20]) ++ o ++
+      (match r with [] => [] | _ => Byte.x20 :: echo_bytes false r end)
+  end.
+
+
+(* echo_bytes agrees with the contract's join_operands, up to the separator
+   that precedes the suffix. *)
+Lemma echo_bytes_join (ops : list (list Byte.byte)) :
+  echo_bytes false ops = (match ops with [] => [] | _ => Byte.x20 :: join_operands ops end).
+Proof.
+  induction ops as [| o r IH]; simpl.
+  - reflexivity.
+  - destruct r as [| r' r''].
+    + simpl. rewrite IH. reflexivity.
+    + simpl. rewrite IH. reflexivity.
+Qed.
 
 
 End Execution.
