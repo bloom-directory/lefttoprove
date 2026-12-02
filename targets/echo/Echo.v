@@ -799,6 +799,33 @@ Proof.
     eapply call_root_write.
     split; [exact Hgood |]. split; [exact Hred |]. exact Hstdout.
 Qed.
+Lemma call_root_write_run_code (stdout : host_state -> list Byte.byte)
+    q q' f (b : Byte.byte) code
+    (Hinst : f_inst f = echo_inst)
+    (Hwrite : write_event stdout q b q') :
+  reduce_trans
+    (at_code q f (run_code [byte_value b] (BI_call 2%N :: code)))
+    (at_code q' f
+      (run_code [num (I32.repr (write_result true))] code)).
+Proof.
+  unfold write_event in Hwrite.
+  destruct Hwrite as [Hgood Hcall].
+  unfold write_call in Hcall.
+  destruct Hcall as [Hred Hstdout].
+  destruct (echo_funcs (snd q) echo_inst (proj2 Hgood)) as [oa [ob [oc Hfuncs]]].
+  assert (Hlookup : lookup_N (inst_funcs (f_inst f)) 2%N = Some root_write).
+  { rewrite Hinst, Hfuncs. reflexivity. }
+  unfold run_code. simpl.
+  replace (v_to_e_list (rev [byte_value b]) ++ to_e_list (BI_call 2%N :: code))
+    with (v_to_e_list [] ++ v_to_e_list [byte_value b] ++ AI_basic (BI_call 2%N) :: to_e_list code)
+    by reflexivity.
+  eapply (prefix_call q q' f 2%N root_write [] [byte_value b]
+             [word (I32.repr (write_result true))] (to_e_list code)).
+  - exact Hlookup.
+  - eapply call_root_write.
+    split; [exact Hgood |]. split; [exact Hred |]. exact Hstdout.
+Qed.
+
 
 (* Dropping the top of the value stack. *)
 Lemma drop_rule q f stack v rest :
