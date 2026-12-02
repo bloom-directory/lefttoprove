@@ -47,21 +47,38 @@ Definition write_operand_code : module_func :=
      modfunc_locals := [T_num T_i32; T_num T_i32];
      modfunc_body := write_operand_body |}.
 
+(* echo's loop body, split into the pieces the proof steps through.
+
+   The separator is a BLOCK nested inside the loop body, so it is named
+   separately: the loop body is the exit test, then the separator block, then
+   the operand's bytes and the index's advance. *)
+Definition sep_body : expr :=
+  [ BI_local_get 1%N; BI_testop T_i32 TO_eqz;
+    BI_if empty_block [] [ literal 32; BI_call 2%N; BI_drop ] ].
+
+Definition echo_test : expr :=
+  [ BI_local_get 1%N; BI_local_get 0%N; BI_relop T_i32 (Relop_i (ROI_ge SX_U));
+    BI_br_if 1%N ].
+
+Definition echo_tail2 : expr :=
+  [ BI_local_get 1%N; BI_call 3%N;
+    BI_local_get 1%N; literal 1; BI_binop T_i32 (Binop_i BOI_add);
+    BI_local_set 1%N;
+    BI_br 0%N ].
+
+Definition echo_inner : expr :=
+  echo_test ++ sep_body ++ echo_tail2.
+
+Definition echo_loop := BI_loop empty_block echo_inner.
+
+(* After the loop, the line ends with LF. *)
+Definition echo_tail : expr := [ literal 10; BI_call 2%N; BI_drop ].
+
 (* echo: print every operand, separated by one ASCII space, and end the line.
    Its frame holds the operand count and the operand index. *)
 Definition echo_body : expr :=
   [ BI_call 0%N; BI_local_set 0%N;
-    BI_block empty_block
-      [ BI_loop empty_block
-          [ BI_local_get 1%N; BI_local_get 0%N; BI_relop T_i32 (Relop_i (ROI_ge SX_U));
-            BI_br_if 1%N;
-            BI_block empty_block
-              [ BI_local_get 1%N; BI_testop T_i32 TO_eqz; BI_br_if 0%N;
-                literal 32; BI_call 2%N; BI_drop ];
-            BI_local_get 1%N; BI_call 3%N;
-            BI_local_get 1%N; literal 1; BI_binop T_i32 (Binop_i BOI_add);
-            BI_local_set 1%N;
-            BI_br 0%N ] ];
+    BI_block empty_block [echo_loop];
     literal 10; BI_call 2%N; BI_drop ].
 
 Definition echo_code : module_func :=
@@ -563,21 +580,8 @@ Proof. vm_compute. reflexivity. Qed.
    echo's body is: call arg_count into local 0; a block around the loop; and
    after the block the LF. So the block's continuation is the LF write, and
    the separator is a block nested inside the loop body — one level deeper
-   than write_operand's holes. *)
-
-Definition echo_inner : expr :=
-  [ BI_local_get 1%N; BI_local_get 0%N; BI_relop T_i32 (Relop_i (ROI_ge SX_U));
-    BI_br_if 1%N;
-    BI_block empty_block
-      [ BI_local_get 1%N; BI_testop T_i32 TO_eqz; BI_br_if 0%N;
-        literal 32; BI_call 2%N; BI_drop ];
-    BI_local_get 1%N; BI_call 3%N;
-    BI_local_get 1%N; literal 1; BI_binop T_i32 (Binop_i BOI_add);
-    BI_local_set 1%N;
-    BI_br 0%N ].
-
-Definition echo_loop := BI_loop empty_block echo_inner.
-Definition echo_tail : expr := [ literal 10; BI_call 2%N; BI_drop ].
+   than write_operand's holes. The pieces themselves (echo_inner, echo_loop
+   and echo_tail) are defined above, with the module's body. *)
 
 Definition echo_exit_hole : lholed 1 := LH_rec [] 0 [] (LH_base [] []) (to_e_list echo_tail).
 Definition echo_loop_hole : lholed 2 :=

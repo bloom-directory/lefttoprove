@@ -52,13 +52,14 @@
 
         ;; One space separates this operand from the one before it. The first
         ;; operand has no separator before it.
-        (block $separator
-          local.get $arg
-          i32.eqz
-          br_if 0
+        local.get $arg
+        i32.eqz
+        if
+        else
           i32.const 32
           call $write
-          drop)
+          drop
+        end
 
         ;; Write this operand's bytes.
         local.get $arg
