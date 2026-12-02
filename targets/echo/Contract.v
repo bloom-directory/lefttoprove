@@ -175,12 +175,13 @@ Definition echo_operands (root_m echo_m : module) : Prop :=
 
 End Execution.
 
-(* The accepted statement. root_bytes is the assembled targets/root/root.wat
-   and echo_bytes is the submitted echo.wasm, embedded by the replay
-   environment. The proof is checked against this type exactly:
+(* The milestone's statement. root_bytes is the assembled
+   targets/root/root.wat and echo_bytes is the submitted echo.wasm, embedded
+   by the replay environment. The proof is checked against this type
+   exactly:
 
-     Theorem artifact_accepted : EchoContract.accepted root_bytes echo_bytes. *)
-Definition accepted (root_bytes echo_bytes : list Byte.byte) : Prop :=
+     Theorem join_accepted : EchoContract.join root_bytes echo_bytes. *)
+Definition join (root_bytes echo_bytes : list Byte.byte) : Prop :=
   exists root_m echo_m,
     run_parse_module root_bytes = Some root_m /\
     run_parse_module echo_bytes = Some echo_m /\
@@ -188,3 +189,11 @@ Definition accepted (root_bytes echo_bytes : list Byte.byte) : Prop :=
            (runtime : @host hfc memory),
       @echo_linkable hfc memory root_m echo_m /\
       @echo_operands hfc memory runtime root_m echo_m.
+
+(* The headline: the conjunction of the milestones, in the order
+   milestones.json lists them. The acceptance check requires this shape, and
+   accepts echo once every milestone's theorem is checked. A scope pull
+   request adds a milestone by defining its statement above, adding it here
+   and registering it in milestones.json. Proved milestones stay checked. *)
+Definition accepted (root_bytes echo_bytes : list Byte.byte) : Prop :=
+  join root_bytes echo_bytes.
