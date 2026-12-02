@@ -9,10 +9,10 @@ The `echo` profile writes every operand to stdout, separated by one ASCII space,
 A submission is accepted when this theorem replays, with exactly this type:
 
 ```coq
-Theorem artifact_accepted : EchoContract.accepted root_bytes echo_bytes.
+Theorem join_accepted : EchoContract.join root_bytes echo_bytes.
 ```
 
-`root_bytes` is the assembled `targets/root/root.wat` and `echo_bytes` is the submitted `echo.wasm`. `accepted` is closed: [Contract.v](Contract.v) and the root contract define everything it mentions, so a proof can't choose its own run relation, host model or linking assumptions. The run relation is WasmCert's `reduce_trans`. The statement holds for every host function class, memory implementation and host runtime. It says:
+`root_bytes` is the assembled `targets/root/root.wat` and `echo_bytes` is the submitted `echo.wasm`. `join` is closed: [Contract.v](Contract.v) and the root contract define everything it mentions, so a proof can't choose its own run relation, host model or linking assumptions. The run relation is WasmCert's `reduce_trans`. The statement holds for every host function class, memory implementation and host runtime. It says:
 
 - **Decoding.** WasmCert decodes both artifacts.
 - **Interface.** `echo.wasm` exports a function `echo` with no parameters and no results, and a `_start` shim that calls it. `echo` reads its operands by importing `root.arg_count` and `root.arg_byte`, and writes by importing `root.write_byte`. The bytes of one operand are copied by a helper function `write_operand`, which takes the operand's index and writes that operand's bytes until `root.arg_byte` answers -1 at the end of it.
@@ -45,7 +45,7 @@ This milestone takes the profile as it stands:
 
 ## Checked by fixtures, not by the theorem
 
-- The `_start` export, which is the same function as `echo`.
+- The `_start` export, which calls `echo` and returns. The milestone is about the `echo` export; `_start` is the command shim and is checked by the fixtures.
 - The Preview 1 adapter in `targets/root/wasi-p1.wat`.
 - Empty operands, several empty operands, and spaces within an operand, under Wasmtime, against GNU coreutils `echo`.
 
