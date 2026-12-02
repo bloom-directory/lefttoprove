@@ -1,0 +1,410 @@
+From Stdlib Require Import List NArith ZArith Lia Bool Strings.Byte Strings.String
+  Relations.Relation_Operators.
+From Wasm Require Import datatypes operations memory binary_format_parser opsem.
+From RootIO Require Import ArtifactBytes Steps Root.
+From Specs Require Import RootContract EchoContract.
+
+Import ListNotations RootContract.
+Local Open Scope string_scope.
+Local Open Scope list_scope.
+
+Module I32 := Wasm_int.Int32.
+
+(** * The artifact *)
+
+(* The decoded echo.wasm, written as the bodies it runs. *)
+
+Definition literal (n : Z) := BI_const_num (VAL_int32 (I32.repr n)).
+Definition empty_block := BT_valtype None.
+
+(* The exported function takes no arguments and returns nothing. *)
+Definition empty_type := Tf [] [].
+
+(* write_operand takes the operand's index and returns nothing. *)
+Definition operand_type := Tf [T_num T_i32] [].
+
+(* write_operand: copy operand `arg`'s bytes to stdout, until root's argument
+   interface answers -1 at the end of the operand. Its frame holds the
+   operand index, the position inside the operand, and the byte just read. *)
+Definition write_operand_body : expr :=
+  [ BI_block empty_block
+      [ BI_loop empty_block
+          [ BI_local_get 0%N; BI_local_get 1%N; BI_call 1%N; BI_local_set 2%N;
+            BI_local_get 2%N; literal 255; BI_relop T_i32 (Relop_i (ROI_gt SX_U));
+            BI_br_if 1%N;
+            BI_local_get 2%N; BI_call 2%N; BI_drop;
+            BI_local_get 1%N; literal 1; BI_binop T_i32 (Binop_i BOI_add);
+            BI_local_set 1%N;
+            BI_br 0%N ] ] ].
+
+Definition write_operand_code : module_func :=
+  {| modfunc_type := BinNums.Npos (BinNums.xI BinNums.xH);
+     modfunc_locals := [T_num T_i32; T_num T_i32];
+     modfunc_body := write_operand_body |}.
+
+(* echo: print every operand, separated by one ASCII space, and end the line.
+   Its frame holds the operand count and the operand index. *)
+Definition echo_body : expr :=
+  [ BI_call 0%N; BI_local_set 0%N;
+    BI_block empty_block
+      [ BI_loop empty_block
+          [ BI_local_get 1%N; BI_local_get 0%N; BI_relop T_i32 (Relop_i (ROI_ge SX_U));
+            BI_br_if 1%N;
+            BI_block empty_block
+              [ BI_local_get 1%N; BI_testop T_i32 TO_eqz; BI_br_if 0%N;
+                literal 32; BI_call 2%N; BI_drop ];
+            BI_local_get 1%N; BI_call 3%N;
+            BI_local_get 1%N; literal 1; BI_binop T_i32 (Binop_i BOI_add);
+            BI_local_set 1%N;
+            BI_br 0%N ] ];
+    literal 10; BI_call 2%N; BI_drop ].
+
+Definition echo_code : module_func :=
+  {| modfunc_type := BinNums.Npos (BinNums.xO (BinNums.xO BinNums.xH));
+     modfunc_locals := [T_num T_i32; T_num T_i32];
+     modfunc_body := echo_body |}.
+
+(* _start: call echo. *)
+Definition start_code : module_func :=
+  {| modfunc_type := BinNums.Npos (BinNums.xO (BinNums.xO BinNums.xH));
+     modfunc_locals := [];
+     modfunc_body := [BI_call 4%N] |}.
+
+Definition echo_module : module :=
+  {| mod_types := [read_type; arg_byte_type; write_type; operand_type; empty_type];
+     mod_funcs := [write_operand_code; echo_code; start_code];
+     mod_tables := [];
+     mod_mems := [];
+     mod_globals := [];
+     mod_elems := [];
+     mod_datas := [];
+     mod_start := None;
+     mod_imports :=
+       [ {| imp_module := String.list_byte_of_string "root";
+            imp_name := String.list_byte_of_string "arg_count";
+            imp_desc := MID_func BinNums.N0 |};
+         {| imp_module := String.list_byte_of_string "root";
+            imp_name := String.list_byte_of_string "arg_byte";
+            imp_desc := MID_func (BinNums.Npos BinNums.xH) |};
+         {| imp_module := String.list_byte_of_string "root";
+            imp_name := String.list_byte_of_string "write_byte";
+            imp_desc := MID_func (BinNums.Npos (BinNums.xO BinNums.xH)) |} ];
+     mod_exports :=
+       [ {| modexp_name := String.list_byte_of_string "echo";
+            modexp_desc := MED_func (BinNums.Npos (BinNums.xO (BinNums.xO BinNums.xH))) |};
+         {| modexp_name := String.list_byte_of_string "_start";
+            modexp_desc := MED_func (BinNums.Npos (BinNums.xI (BinNums.xO BinNums.xH))) |} ] |}.
+
+(* WasmCert decodes the submitted artifact into exactly this module. *)
+Lemma echo_decodes : run_parse_module echo_bytes = Some echo_module.
+Proof. vm_compute. reflexivity. Qed.
+
+(* The linking shape of the decoded module. *)
+
+Section Linking.
+Context {hfc : host_function_class} {memory : BlockUpdateMemory}.
+
+Lemma echo_linked_shape (s : store_record) inst root_count root_byte root_write :
+  linked s echo_module inst (echo_imports root_count root_byte root_write) ->
+  exists own_operand own_echo own_start,
+    inst_funcs inst = [root_count; root_byte; root_write; own_operand; own_echo; own_start] /\
+    lookup_N (s_funcs s) own_operand = Some (FC_func_native operand_type inst write_operand_code) /\
+    lookup_N (s_funcs s) own_echo = Some (FC_func_native empty_type inst echo_code) /\
+    lookup_N (s_funcs s) own_start = Some (FC_func_native empty_type inst start_code).
+Proof.
+  intros [_ [imports [own [Hfuncs [Himports Hown]]]]].
+  cbn [mod_imports mod_funcs echo_module] in Himports, Hown.
+  invert_forall2.
+  cbn [imp_module imp_name] in *.
+  match goal with
+  | H2 : (exists _, _) /\ echo_imports _ _ _ _ (String.list_byte_of_string "arg_count") ?a,
+    H4 : (exists _, _) /\ echo_imports _ _ _ _ (String.list_byte_of_string "arg_byte") ?b,
+    H5 : (exists _, _) /\ echo_imports _ _ _ _ (String.list_byte_of_string "write_byte") ?c |- _ =>
+      destruct H2 as [_ H2]; destruct H4 as [_ H4]; destruct H5 as [_ H5];
+      pose proof (proj1 (H2 eq_refl) eq_refl);
+      pose proof (proj1 (proj2 (H4 eq_refl)) eq_refl);
+      pose proof (proj2 (proj2 (H5 eq_refl)) eq_refl);
+      subst a b c
+  end.
+  match goal with
+  | H1 : exists type, lookup_N (mod_types echo_module) _ = Some type /\
+           lookup_N (s_funcs s) ?a = Some (FC_func_native type inst write_operand_code),
+    H3 : exists type, lookup_N (mod_types echo_module) _ = Some type /\
+           lookup_N (s_funcs s) ?b = Some (FC_func_native type inst echo_code),
+    H6 : exists type, lookup_N (mod_types echo_module) _ = Some type /\
+           lookup_N (s_funcs s) ?c = Some (FC_func_native type inst start_code) |- _ =>
+      destruct H1 as [t1 [Ht1 Hl1]]; destruct H3 as [t2 [Ht2 Hl2]];
+      destruct H6 as [t3 [Ht3 Hl3]];
+      cbn in Ht1, Ht2, Ht3; injection Ht1 as <-; injection Ht2 as <-; injection Ht3 as <-;
+      exists a, b, c;
+      split; [cbn in Hfuncs; exact Hfuncs |];
+      split; [exact Hl1 | split; [exact Hl2 | exact Hl3]]
+  end.
+Qed.
+
+Lemma echo_export_echo inst entry :
+  exported echo_module inst "echo" entry ->
+  lookup_N (inst_funcs inst) 4%N = Some entry.
+Proof.
+  intros [index [Hin Hlookup]].
+  cbn [mod_exports echo_module] in Hin.
+  destruct Hin as [Heq | Hin]; [injection Heq as <-; exact Hlookup |].
+  destruct Hin as [Heq | []]. vm_compute in Heq. discriminate.
+Qed.
+
+(* The witness: root's store, extended with echo's three functions. *)
+
+Definition witness_echo_inst :=
+  Build_moduleinst [read_type; arg_byte_type; write_type; operand_type; empty_type]
+    [witness_count; witness_byte; witness_write;
+     witness_at 0; witness_at 1; witness_at 2] [] [] [] [] [] [].
+
+Definition witness_echo_store :=
+  witness_store_with
+    [FC_func_native operand_type witness_echo_inst write_operand_code;
+     FC_func_native empty_type witness_echo_inst echo_code;
+     FC_func_native empty_type witness_echo_inst start_code].
+
+Lemma witness_echo_linked :
+  linked witness_echo_store echo_module witness_echo_inst
+    (echo_imports witness_count witness_byte witness_write).
+Proof.
+  split; [reflexivity |].
+  exists [witness_count; witness_byte; witness_write],
+    [witness_at 0; witness_at 1; witness_at 2].
+  split; [reflexivity |].
+  split.
+  - apply Forall2_cons.
+    + split; [eexists; reflexivity |].
+      intros _; split.
+      * intro Hname; reflexivity.
+      * split.
+        -- intro Hname; vm_compute in Hname; discriminate.
+        -- intro Hname; vm_compute in Hname; discriminate.
+    + apply Forall2_cons.
+      * split; [eexists; reflexivity |].
+        intros _; split.
+        -- intro Hname; vm_compute in Hname; discriminate.
+        -- split.
+           ++ intro Hname; reflexivity.
+           ++ intro Hname; vm_compute in Hname; discriminate.
+      * apply Forall2_cons.
+        * split; [eexists; reflexivity |].
+          intros _; split.
+          -- intro Hname; vm_compute in Hname; discriminate.
+          -- split.
+             ++ intro Hname; vm_compute in Hname; discriminate.
+             ++ intro Hname; reflexivity.
+        * apply Forall2_nil.
+  - apply Forall2_cons.
+    + eexists; split; reflexivity.
+    + apply Forall2_cons.
+      * eexists; split; reflexivity.
+      * apply Forall2_cons; [eexists; split; reflexivity |].
+        apply Forall2_nil.
+Qed.
+
+Lemma witness_echo_exported :
+  exported echo_module witness_echo_inst "echo" (witness_at 1).
+Proof.
+  exists 4%N. split; [left; reflexivity | reflexivity].
+Qed.
+
+Lemma echo_is_linkable : echo_linkable root_module echo_module.
+Proof.
+  destruct witness_exports as [Hread [Hwrite [Hcount Hbyte]]].
+  exists witness_echo_store, witness_inst, witness_echo_inst,
+    witness_adapter_read, witness_adapter_write, witness_adapter_count,
+    witness_adapter_byte, witness_count, witness_byte, witness_write,
+    (witness_at 1).
+  split; [apply witness_linked |].
+  split; [exact witness_echo_linked |].
+  split; [exact Hcount |].
+  split; [exact Hbyte |].
+  split; [exact Hwrite |].
+  exact witness_echo_exported.
+Qed.
+
+End Linking.
+
+(** * Execution *)
+
+Section Execution.
+Context {hfc : host_function_class} {memory : BlockUpdateMemory}
+        {runtime : @host hfc memory}.
+
+Definition relop (op : relop_i) : basic_instruction := BI_relop T_i32 (Relop_i op).
+Definition binop (op : binop_i) : basic_instruction := BI_binop T_i32 (Binop_i op).
+Definition num (v : I32.int) : value := VAL_num (VAL_int32 v).
+Definition cnt (n : nat) : I32.int := I32.repr (Z.of_nat n).
+Definition byte_word (b : Byte.byte) : I32.int := I32.repr (Z.of_N (Byte.to_N b)).
+Definition admin_word (v : I32.int) : administrative_instruction := v_to_e (num v).
+
+(* The artifact's frames. write_operand's frame holds the operand index, the
+   position inside the operand, and the byte just read; echo's frame holds the
+   operand count and the operand index. *)
+Definition wo_frame (inst : moduleinst) (arg pos : I32.int) : frame :=
+  Build_frame [num arg; num pos; num I32.zero] inst.
+
+Definition echo_frame (inst : moduleinst) (count arg : I32.int) : frame :=
+  Build_frame [num count; num arg] inst.
+
+Definition at_code (q : machine) (f : frame) (es : list administrative_instruction) : (host_state * store_record * frame * list administrative_instruction) :=
+  (fst q, snd q, f, es).
+
+(* The code of a frame: a value stack and the instructions to run. *)
+Definition run_code (stack : list value) (rest : list basic_instruction) : list administrative_instruction :=
+  v_to_e_list (rev stack) ++ to_e_list rest.
+
+(* --- the step rules, in the shape the proof uses them --- *)
+
+Lemma lift_hole {k} (hole : lholed k) q f es q' f' es' :
+  reduce_trans (at_code q f es) (at_code q' f' es') ->
+  reduce_trans (at_code q f (lfill hole es)) (at_code q' f' (lfill hole es')).
+Proof.
+  intro Hrun.
+  set (lift := fun (c : (host_state * store_record * frame * list administrative_instruction)) =>
+    let '(hs, s, fr, code) := c in (hs, s, fr, lfill hole code)).
+  change (reduce_trans (lift (at_code q f es)) (lift (at_code q' f' es'))).
+  induction Hrun.
+  - apply rt_step.
+    destruct x as [[[hs s] f0] body], y as [[[hs' s'] f1] body']; simpl in *.
+    eapply r_label; [exact H | reflexivity | reflexivity].
+  - apply rt_refl.
+  - eapply rt_trans; eauto.
+Qed.
+
+Lemma v_to_e_list_app xs ys : v_to_e_list (xs ++ ys) = v_to_e_list xs ++ v_to_e_list ys.
+Proof. unfold v_to_e_list. apply List.map_app. Qed.
+
+Lemma v_to_e_list_snoc stack v :
+  v_to_e_list (rev (v :: stack)) = v_to_e_list (rev stack) ++ [v_to_e v].
+Proof. simpl. now rewrite v_to_e_list_app. Qed.
+
+Lemma run_code_push stack v rest :
+  run_code (v :: stack) rest = v_to_e_list (rev stack) ++ [v_to_e v] ++ to_e_list rest.
+Proof. unfold run_code. rewrite v_to_e_list_snoc. now rewrite <- List.app_assoc. Qed.
+
+Lemma eqz_bool a : app_testop_i i32m TO_eqz (wasm_bool a) = negb a.
+Proof. destruct a; reflexivity. Qed.
+
+Lemma local_step q f stack top es rest q' f' out :
+  reduce (fst q) (snd q) f (v_to_e_list (rev top) ++ to_e_list es) (fst q') (snd q') f'
+    (v_to_e_list (rev out)) ->
+  reduce_trans (at_code q f (run_code (top ++ stack) (es ++ rest)))
+               (at_code q' f' (run_code (out ++ stack) rest)).
+Proof.
+  intro H. apply rt_step. unfold run_code.
+  eapply r_label with (lh := LH_base (rev stack) (to_e_list rest)); [exact H | |].
+  - simpl. rewrite rev_app_distr, v_to_e_list_app. unfold to_e_list. rewrite List.map_app.
+    now rewrite <- !List.app_assoc.
+  - simpl. rewrite rev_app_distr, v_to_e_list_app. now rewrite <- !List.app_assoc.
+Qed.
+
+Lemma get_rule q f stack j v rest :
+  lookup_N (f_locs f) j = Some v ->
+  reduce_trans (at_code q f (run_code stack (BI_local_get j :: rest)))
+               (at_code q f (run_code (v :: stack) rest)).
+Proof.
+  intro Hj. apply (local_step q f stack [] [BI_local_get j] rest q f [v]).
+  apply r_local_get; exact Hj.
+Qed.
+
+Lemma set_rule q f stack j v rest locs :
+  N.to_nat j < List.length (f_locs f) ->
+  locs = seq.set_nth (VAL_num (VAL_int32 I32.zero)) (f_locs f) (N.to_nat j) v ->
+  reduce_trans (at_code q f (run_code (v :: stack) (BI_local_set j :: rest)))
+               (at_code q (Build_frame locs (f_inst f)) (run_code stack rest)).
+Proof.
+  intros Hj Hlocs.
+  apply (local_step q f stack [v] [BI_local_set j] rest q _ []).
+  eapply r_local_set with (vd := VAL_num (VAL_int32 I32.zero));
+    [reflexivity | exact (ssrbool.introT ssrnat.ltP Hj) | exact Hlocs].
+Qed.
+
+Lemma const_rule q f stack c rest :
+  reduce_trans (at_code q f (run_code stack (BI_const_num c :: rest)))
+               (at_code q f (run_code (VAL_num c :: stack) rest)).
+Proof. rewrite run_code_push. apply rt_refl. Qed.
+
+Lemma relop_rule q f stack a b op rest :
+  reduce_trans (at_code q f (run_code (num b :: num a :: stack) (relop op :: rest)))
+    (at_code q f (run_code (num (wasm_bool (app_relop (Relop_i op) (VAL_int32 a) (VAL_int32 b))) :: stack) rest)).
+Proof.
+  apply (local_step q f stack [num b; num a] [relop op] rest q f [_]).
+  apply r_simple, rs_relop. reflexivity.
+Qed.
+
+Lemma br_if_true_rule q f stack i rest :
+  reduce_trans (at_code q f (run_code (num I32.one :: stack) (BI_br_if i :: rest)))
+               (at_code q f (run_code stack (BI_br i :: rest))).
+Proof.
+  apply rt_step. unfold run_code at 1. rewrite v_to_e_list_snoc, <- List.app_assoc.
+  eapply r_label with (lh := LH_base (rev stack) (to_e_list rest))
+    (es := [v_to_e (num I32.one); AI_basic (BI_br_if i)]) (es' := [AI_basic (BI_br i)]).
+  - apply r_simple, rs_br_if_true. discriminate.
+  - reflexivity.
+  - reflexivity.
+Qed.
+
+Lemma br_if_false_rule q f stack i rest :
+  reduce_trans (at_code q f (run_code (num I32.zero :: stack) (BI_br_if i :: rest)))
+               (at_code q f (run_code stack rest)).
+Proof.
+  apply (local_step q f stack [num I32.zero] [BI_br_if i] rest q f []).
+  apply r_simple, rs_br_if_false. reflexivity.
+Qed.
+
+Lemma eqz_rule q f stack a rest :
+  reduce_trans (at_code q f (run_code (num (wasm_bool a) :: stack) (BI_testop T_i32 TO_eqz :: rest)))
+    (at_code q f (run_code (num (wasm_bool (negb a)) :: stack) rest)).
+Proof.
+  apply (local_step q f stack [num (wasm_bool a)] [BI_testop T_i32 TO_eqz] rest q f [_]).
+  rewrite <- eqz_bool. apply r_simple, rs_testop_i32.
+Qed.
+
+(* --- write_operand's loop --- *)
+
+Definition wo_loop := BI_loop empty_block write_operand_body.
+
+Definition wo_exit_hole : lholed 1 := LH_rec [] 0 [] (LH_base [] []) [].
+Definition wo_loop_hole : lholed 2 :=
+  LH_rec [] 0 [] (LH_rec [] 0 [AI_basic wo_loop] (LH_base [] []) []) [].
+Definition enter_wo : list administrative_instruction := lfill wo_exit_hole [AI_basic wo_loop].
+Definition in_wo (es : list administrative_instruction) : list administrative_instruction :=
+  lfill wo_loop_hole es.
+
+Lemma wo_unroll q f :
+  reduce_trans (at_code q f enter_wo) (at_code q f (in_wo (run_code [] write_operand_body))).
+Proof.
+  apply rt_step.
+  eapply r_label with (lh := wo_exit_hole) (es := [AI_basic wo_loop]).
+  - eapply r_loop with (vs := []) (t1s := []) (t2s := []); reflexivity.
+  - reflexivity.
+  - reflexivity.
+Qed.
+
+Lemma wo_repeat q f :
+  reduce_trans (at_code q f (in_wo (run_code [] [BI_br 0%N]))) (at_code q f enter_wo).
+Proof.
+  apply rt_step.
+  eapply r_label with (lh := wo_exit_hole).
+  - apply r_simple.
+    eapply rs_br with (vs := []) (lh := LH_base [] []) (i := 0); reflexivity.
+  - reflexivity.
+  - reflexivity.
+Qed.
+
+Lemma wo_exit q f :
+  reduce_trans (at_code q f (in_wo (run_code [] [BI_br 1%N]))) (at_code q f []).
+Proof.
+  apply rt_step.
+  eapply r_label with (lh := LH_base [] []).
+  - apply r_simple.
+    eapply rs_br with (vs := []) (i := 1)
+      (lh := LH_rec [] 0 [AI_basic wo_loop] (LH_base [] []) []); reflexivity.
+  - reflexivity.
+  - reflexivity.
+Qed.
+
+End Execution.
