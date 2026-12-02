@@ -26,21 +26,18 @@ Definition operand_type := Tf [T_num T_i32] [].
 (* write_operand: copy operand `arg`'s bytes to stdout, until root's argument
    interface answers -1 at the end of the operand. Its frame holds the
    operand index, the position inside the operand, and the byte just read. *)
-(* The loop body, split at the branch: the head reads the byte and tests
-   it, the tail writes it and advances. The branch leaves the block, so the
-   tail is discarded when the head's test succeeds. *)
-Definition wo_head : expr :=
+(* The loop body, as one flat list: read the byte and test it, then (if the
+   test says the operand continues) write it and advance, then loop. The
+   branch at the test leaves the block, so the rest is discarded when the
+   operand is exhausted. *)
+Definition wo_inner : expr :=
   [ BI_local_get 0%N; BI_local_get 1%N; BI_call 1%N; BI_local_set 2%N;
     BI_local_get 2%N; literal 255; BI_relop T_i32 (Relop_i (ROI_gt SX_U));
-    BI_br_if 1%N ].
-
-Definition wo_tail : expr :=
-  [ BI_local_get 2%N; BI_call 2%N; BI_drop;
+    BI_br_if 1%N;
+    BI_local_get 2%N; BI_call 2%N; BI_drop;
     BI_local_get 1%N; literal 1; BI_binop T_i32 (Binop_i BOI_add);
     BI_local_set 1%N;
     BI_br 0%N ].
-
-Definition wo_inner : expr := wo_head ++ wo_tail.
 
 Definition write_operand_body : expr :=
   [ BI_block empty_block [BI_loop empty_block wo_inner] ].
@@ -701,10 +698,25 @@ Definition write_model (stdout : host_state -> list Byte.byte)
 Definition byte_answer (operands : list (list Byte.byte)) (arg pos : nat) : I32.int :=
   I32.repr (arg_byte_result operands (N.of_nat arg) (N.of_nat pos)).
 
+(* The instance's function table: the three imports, then the module's own
+   functions. Index 1 is root's arg_byte, index 2 is root's write_byte. *)
+Lemma echo_funcs (s : store_record) (inst : moduleinst) :
+  linked s echo_module inst (echo_imports root_count root_byte root_write) ->
+  exists own_operand own_echo own_start,
+    inst_funcs inst = [root_count; root_byte; root_write;
+                       own_operand; own_echo; own_start].
+Proof.
+  intro Hlink.
+  destruct (echo_linked_shape s inst root_count root_byte root_write Hlink)
+    as [a [b [c [Hfuncs _]]]].
+  exists a, b, c. exact Hfuncs.
+Qed.
+
 (* The call to root's arg_byte inside the loop body, in the run_code shape:
    the arguments are already on the value stack, index first then position. *)
 Lemma call_root_byte_run (stdout : host_state -> list Byte.byte)
     (operands : list (list Byte.byte)) q q' f (arg pos : nat) rest
+    (Hinst : f_inst f = echo_inst)
     (Hbyte : byte_event stdout operands q (cnt arg) (cnt pos) q') :
   reduce_trans
     (at_code q f (run_code [num (cnt pos); num (cnt arg)] (BI_call 1%N :: rest)))
@@ -716,6 +728,9 @@ Proof.
   destruct Hbyte as [Hgood Hcall].
   unfold byte_call in Hcall.
   destruct Hcall as [Hred Hstdout].
+  destruct (echo_funcs (snd q) echo_inst (proj2 Hgood)) as [oa [ob [oc Hfuncs]]].
+  assert (Hlookup : lookup_N (inst_funcs (f_inst f)) 1%N = Some root_byte).
+  { rewrite Hinst, Hfuncs. reflexivity. }
   unfold run_code. simpl.
   replace (v_to_e_list (rev [num (cnt pos); num (cnt arg)]) ++ to_e_list (BI_call 1%N :: rest))
     with (v_to_e_list [] ++ v_to_e_list [word (cnt arg); word (cnt pos)]
@@ -726,13 +741,73 @@ Proof.
                                 (Z.to_N (Wasm_int.Int32.unsigned (cnt pos)))))]
              (to_e_list rest)).
   - (* the import at index 1 is root's arg_byte *)
-    exact (proj1 (echo_linked_shape (snd q) Hgood) 1%N).
+    exact Hlookup.
   - (* the call itself: root's arg_byte forwards to the adapter *)
-    eapply call_root_byte; [exact Hgood |].
-    (* the host's answer *)
-    split; [exact Hgood |].
-    exact Hred.
-Admitted.
+    eapply call_root_byte.
+    split; [exact Hgood |]. split; [exact Hred |]. exact Hstdout.
+Qed.
+
+
+(* Every operand in the list is shorter than the i32 limit. *)
+Lemma forall_incl (P : list Byte.byte -> Prop) (l : list (list Byte.byte)) :
+  Forall P l -> forall x, In x l -> P x.
+Proof. intros Hall x Hin. exact (proj1 (Forall_forall P l) Hall x Hin). Qed.
+
+(* skipn at a position whose element is known. *)
+Lemma skipn_nth (l : list Byte.byte) (n : nat) (x : Byte.byte) :
+  nth_error l n = Some x -> List.skipn n l = x :: List.skipn (S n) l.
+Proof.
+  revert n x.
+  induction l as [| y l IH]; intros n x Hn.
+  - destruct n; simpl in Hn; discriminate.
+  - destruct n as [| n].
+    + simpl in Hn. injection Hn as Hn. subst y. simpl. reflexivity.
+    + simpl in Hn. simpl.
+      rewrite (IH n x Hn). reflexivity.
+Qed.
+
+(* The call to root's write_byte inside the loop body, in the run_code shape:
+   the byte is already on the value stack. *)
+Lemma call_root_write_run (stdout : host_state -> list Byte.byte)
+    q q' f (b : Byte.byte) rest
+    (Hinst : f_inst f = echo_inst)
+    (Hwrite : write_event stdout q b q') :
+  reduce_trans
+    (at_code q f (run_code [byte_value b] (BI_call 2%N :: rest)))
+    (at_code q' f
+      (run_code [num (I32.repr (write_result true))] rest)).
+Proof.
+  unfold write_event in Hwrite.
+  destruct Hwrite as [Hgood Hcall].
+  unfold write_call in Hcall.
+  destruct Hcall as [Hred Hstdout].
+  destruct (echo_funcs (snd q) echo_inst (proj2 Hgood)) as [oa [ob [oc Hfuncs]]].
+  assert (Hlookup : lookup_N (inst_funcs (f_inst f)) 2%N = Some root_write).
+  { rewrite Hinst, Hfuncs. reflexivity. }
+  unfold run_code. simpl.
+  replace (v_to_e_list (rev [byte_value b]) ++ to_e_list (BI_call 2%N :: rest))
+    with (v_to_e_list [] ++ v_to_e_list [byte_value b] ++ AI_basic (BI_call 2%N) :: to_e_list rest)
+    by reflexivity.
+  eapply (prefix_call q q' f 2%N root_write [] [byte_value b]
+             [word (I32.repr (write_result true))] (to_e_list rest)).
+  - exact Hlookup.
+  - (* the call itself *)
+    eapply call_root_write.
+    split; [exact Hgood |]. split; [exact Hred |]. exact Hstdout.
+Qed.
+
+(* Dropping the top of the value stack. *)
+Lemma drop_rule q f stack v rest :
+  reduce_trans (at_code q f (run_code (v :: stack) (BI_drop :: rest)))
+               (at_code q f (run_code stack rest)).
+Proof.
+  apply (local_step q f stack [v] [BI_drop] rest q f []).
+  apply r_simple. apply rs_drop.
+Qed.
+
+
+
+
 
 (* write_operand copies operand `arg`'s bytes to stdout, from position `pos`
    to the end of the operand, and stops there.
@@ -763,34 +838,36 @@ Proof.
     destruct (Hbytes q (cnt arg) (cnt (List.length op)) Hready) as [q1 [Hready1 Hbyte]].
     unfold byte_event in Hbyte.
     destruct Hbyte as [Hgood Hcall].
-    destruct Hcall as [Hred Hstdout].
-    exists q1, I32.repr (-1). split; [exact Hready1 |].
-    split; [rewrite List.skipn_all; rewrite Hstdout; reflexivity |].
+    destruct Hcall as [Hred Hstdout_read].
+    exists q1, (I32.repr (-1)). split; [exact Hready1 |].
+    split; [rewrite List.skipn_all; rewrite Hstdout_read; rewrite List.app_nil_r; reflexivity |].
     eapply rt_trans; [apply wo_unroll |]. eapply rt_trans; [| apply wo_exit].
-    apply lift_hole. unfold wo_inner, wo_head, wo_tail, relop.
+    apply lift_hole. unfold wo_inner, relop.
     (* get the operand index and the position *)
     eapply rt_trans; [apply get_rule with (j := 0%N); reflexivity |].
     eapply rt_trans; [apply get_rule with (j := 1%N); reflexivity |].
     (* call root's arg_byte: the host answers -1 *)
     eapply rt_trans.
-    { apply call_root_byte_run.
-      split; [exact Hgood |]. exact Hred. }
+    { apply (call_root_byte_run stdout operands); [reflexivity |].
+      split; [exact Hgood |]. split; [exact Hred |]. exact Hstdout_read. }
     (* the answer's index and position, in the shape the arithmetic uses *)
     assert (Harg : Z.to_N (Wasm_int.Int32.unsigned (cnt arg)) = N.of_nat arg).
     { apply unsigned_cnt_nat.
-      destruct Haddr as [_ Hall].
-      assert (Hin : In op operands)
-        by (rewrite <- Hnth; apply nth_error_In; exact Hnth).
-      specialize (Forall_forall _ _ Hall Hin).
-      unfold small, i32_limit. lia. }
+      (* arg is below the operand count, which is below the i32 limit *)
+      destruct Haddr as [Hcount _].
+      unfold small. unfold i32_limit in Hcount.
+      assert (Hlt : arg < List.length operands).
+      { apply nth_error_Some. rewrite Hnth. discriminate. }
+      assert (Hcount' : (Z.of_nat (List.length operands) < 4294967296)%Z) by exact Hcount.
+      lia. }
     assert (Hpos : Z.to_N (Wasm_int.Int32.unsigned (cnt (List.length op)))
                     = N.of_nat (List.length op)).
     { apply unsigned_cnt_nat.
       destruct Haddr as [_ Hall].
       assert (Hin : In op operands)
-        by (rewrite <- Hnth; apply nth_error_In; exact Hnth).
-      specialize (Forall_forall _ _ Hall Hin).
-      unfold small, i32_limit. lia. }
+        by (apply nth_error_In with (n := arg); exact Hnth).
+      pose proof (forall_incl _ _ Hall op Hin) as Hlen.
+      unfold small, i32_limit in *. lia. }
     assert (Hres : arg_byte_result operands (N.of_nat arg) (N.of_nat (List.length op)) = (-1)%Z)
       by (apply arg_byte_past_end; exact Hnth).
     rewrite Harg, Hpos in *.
@@ -811,7 +888,113 @@ Proof.
     { apply relop_rule. }
     rewrite Hres, minus_one_gt_255.
     apply br_if_true_rule.
-Admitted.
+
+  - (* the inductive step: there is a byte at position pos *)
+    assert (Hpos_lt : pos < List.length op) by lia.
+    assert (Hsmall_pos : small pos).
+    { assert (Hin : In op operands)
+        by (apply nth_error_In with (n := arg); exact Hnth).
+      pose proof (forall_incl _ _ (proj2 Haddr) op Hin) as Hlen.
+      unfold small, i32_limit in *. lia. }
+    assert (Hsmall_arg : small arg).
+    { destruct Haddr as [Hcount _].
+      unfold small. unfold i32_limit in Hcount.
+      assert (Hlt : arg < List.length operands).
+      { apply nth_error_Some. rewrite Hnth. discriminate. }
+      assert (Hcount' : (Z.of_nat (List.length operands) < 4294967296)%Z) by exact Hcount.
+      lia. }
+    (* the byte at position pos *)
+    destruct (nth_error op pos) as [bb |] eqn:Hb; [| apply nth_error_None in Hb; lia].
+    (* the host answers that byte *)
+    destruct (Hbytes q (cnt arg) (cnt pos) Hready) as [q1 [Hready1 Hbyte]].
+    unfold byte_event in Hbyte.
+    destruct Hbyte as [Hgood Hcall].
+    destruct Hcall as [Hred Hstdout_read].
+    assert (Harg : Z.to_N (Wasm_int.Int32.unsigned (cnt arg)) = N.of_nat arg)
+      by (apply unsigned_cnt_nat; exact Hsmall_arg).
+    assert (Hpos' : Z.to_N (Wasm_int.Int32.unsigned (cnt pos)) = N.of_nat pos)
+      by (apply unsigned_cnt_nat; exact Hsmall_pos).
+    assert (Hres : arg_byte_result operands (N.of_nat arg) (N.of_nat pos) = Z.of_N (Byte.to_N bb)).
+    { apply (arg_byte_at operands arg pos op bb); assumption. }
+    (* the host writes the byte *)
+    destruct (Hwrites q1 bb Hready1) as [q2 [Hready2 Hwrite]].
+    unfold write_event in Hwrite.
+    destruct Hwrite as [Hgood2 Hwcall].
+    destruct Hwcall as [Hwred Hwstdout].
+    (* apply the induction hypothesis to the rest of the operand *)
+    assert (Hk' : S pos + k = List.length op) by lia.
+    destruct (IH (S pos) (byte_word bb) q2 Hk' Hready2 Hbytes Hwrites) as
+      [q3 [b3 [Hready3 [Hout3 Hrun3]]]].
+    exists q3, b3. split; [exact Hready3 |].
+    split.
+    { (* the stdout accumulates the byte, then the rest of the operand *)
+      rewrite Hout3, Hwstdout.
+      rewrite (skipn_nth op pos bb Hb).
+      rewrite <- List.app_assoc.
+      (* the byte read did not change stdout *)
+      rewrite <- Hstdout_read.
+      reflexivity. }
+    (* the reduction: one iteration, then the induction hypothesis's *)
+    eapply rt_trans; [apply wo_unroll |].
+    eapply rt_trans; [| exact Hrun3].
+    eapply rt_trans; [| apply wo_repeat].
+    apply (lift_hole wo_loop_hole). unfold wo_inner, relop, binop, literal.
+    (* the goal: run_code [] wo_inner reduces to run_code [] [BI_br 0%N] *)
+    (* get the operand index and the position *)
+    eapply rt_trans; [apply get_rule with (j := 0%N); reflexivity |].
+    eapply rt_trans; [apply get_rule with (j := 1%N); reflexivity |].
+    (* call root's arg_byte: the host answers the byte at pos *)
+    eapply rt_trans.
+    { apply (call_root_byte_run stdout operands); [reflexivity |].
+      split; [exact Hgood |]. split; [exact Hred |]. exact Hstdout_read. }
+    rewrite Harg, Hpos' in *.
+    (* set the byte local *)
+    eapply rt_trans.
+    { apply set_rule with (j := 2%N)
+        (locs := [num (cnt arg); num (cnt pos);
+                  num (I32.repr (arg_byte_result operands (N.of_nat arg) (N.of_nat pos)))]).
+      - simpl. lia.
+      - rewrite Hres. reflexivity. }
+    (* the byte is in range, so the comparison against 255 is false: no branch *)
+    eapply rt_trans.
+    { apply get_rule with (j := 2%N). reflexivity. }
+    eapply rt_trans.
+    { apply const_rule. }
+    eapply rt_trans.
+    { apply relop_rule. }
+    rewrite Hres.
+    (* the byte is in range, so the unsigned comparison against 255 is false *)
+    assert (Hrange : wasm_bool (app_relop (Relop_i (ROI_gt SX_U))
+                                 (VAL_int32 (I32.repr (Z.of_N (Byte.to_N bb))))
+                                 (VAL_int32 (I32.repr 255))) = I32.zero).
+    { exact (byte_in_range bb). }
+    rewrite Hrange.
+    eapply rt_trans; [apply br_if_false_rule |].
+    (* the write: the byte goes to stdout *)
+    eapply rt_trans.
+    { apply get_rule with (j := 2%N). reflexivity. }
+    eapply rt_trans.
+    { apply (call_root_write_run stdout); [reflexivity |].
+      split; [exact Hgood2 |]. split; [exact Hwred |]. exact Hwstdout. }
+    eapply rt_trans.
+    { apply drop_rule. }
+    (* the position advances *)
+    eapply rt_trans.
+    { apply get_rule with (j := 1%N); reflexivity. }
+    eapply rt_trans.
+    { apply const_rule. }
+    eapply rt_trans.
+    { apply add_rule. }
+    (* set the position local *)
+    eapply rt_trans.
+    { apply set_rule with (j := 1%N)
+        (locs := [num (cnt arg); num (cnt (S pos)); num (byte_word bb)]).
+      - simpl. lia.
+      - rewrite cnt_succ. reflexivity. }
+    (* the code is now just the br 0, back to the loop's head *)
+    apply rt_refl.
+Qed.
+
 
 
 End Execution.
