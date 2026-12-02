@@ -15,6 +15,14 @@
       "statement": "exit_status",
       "theorem": "exit_status_accepted",
       "requires": ["wc.count", "root.exit"]
+    },
+    {
+      "id": "wc.write",
+      "title": "Report through write failures",
+      "summary": "When stdout has room for only part of the report, _start writes that part, then calls root.exit with 1, as GNU wc does on a write error, and ends as that call ends or traps.",
+      "statement": "write_status",
+      "theorem": "write_status_accepted",
+      "requires": ["wc.exit"]
     }
   ]
 }

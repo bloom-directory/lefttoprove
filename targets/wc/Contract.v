@@ -307,6 +307,97 @@ Definition exit_linkable (root_m wc_m : module) : Prop :=
     exported root_m root_inst "exit" root_exit /\
     exported wc_m wc_inst "_start" entry.
 
+(* The wc.write host model. As report_host, except that stdout has room for
+   `room` more bytes. From a ready state:
+   - a read returns the next stdin byte and consumes it, or at the end of
+     stdin returns -1, or -2 when read_fails holds, and consumes nothing;
+   - a write with room left succeeds (0), appends its byte to stdout and
+     uses up one byte of room;
+   - a write with no room left fails (1) and leaves stdout as it is, as
+     writing to a full device does.
+   Each call leaves the other views alone and leads to another ready state.
+   With room for the whole report, this is report_host. *)
+Definition write_host (stdin stdout : host_state -> list Byte.byte)
+    (read_fails : host_state -> bool) (room : host_state -> nat)
+    (ready : machine -> Prop) (adapter_read adapter_write : funcaddr) : Prop :=
+  (forall q, ready q ->
+    exists q', ready q' /\
+      stdin (fst q') = tl (stdin (fst q)) /\
+      read_fails (fst q') = read_fails (fst q) /\
+      room (fst q') = room (fst q) /\
+      stdout (fst q') = stdout (fst q) /\
+      forall f,
+        reduce_trans (fst q, snd q, f, invocation adapter_read [])
+                     (fst q', snd q', f,
+                      [v_to_e (i32 (match stdin (fst q) with
+                                    | [] => if read_fails (fst q) then -2 else -1
+                                    | b :: _ => Z.of_N (Byte.to_N b)
+                                    end))])) /\
+  (forall q b, ready q ->
+    exists q', ready q' /\
+      stdin (fst q') = stdin (fst q) /\
+      read_fails (fst q') = read_fails (fst q) /\
+      match room (fst q) with
+      | S remaining =>
+          room (fst q') = remaining /\
+          stdout (fst q') = stdout (fst q) ++ [b] /\
+          forall f,
+            reduce_trans (fst q, snd q, f,
+                          invocation adapter_write [i32 (Z.of_N (Byte.to_N b))])
+                         (fst q', snd q', f, [v_to_e (i32 (RootContract.write_result true))])
+      | O =>
+          room (fst q') = O /\
+          stdout (fst q') = stdout (fst q) /\
+          forall f,
+            reduce_trans (fst q, snd q, f,
+                          invocation adapter_write [i32 (Z.of_N (Byte.to_N b))])
+                         (fst q', snd q', f, [v_to_e (i32 (RootContract.write_result false))])
+      end).
+
+(* For every host meeting the wc.write model, and every linking of root and
+   wc that the host preserves, calling wc's `_start` from any ready state
+   whose stdin is shorter than `bound` writes as much of the report of all
+   of stdin as stdout has room for, then calls root's exit export once with
+   RootContract.command_status of whether a read or a write failed: 1 when
+   the read past the last byte fails or the report doesn't fit, 0
+   otherwise. GNU wc does the same: on a write error it reports "write
+   error" on stderr and exits with 1.
+   Whatever that exit call does from the state after the writes, returning
+   with no values or trapping (RootContract.exit_end), `_start` ends the
+   same way, between the same states. After a write failure it may instead
+   trap in that final state, as a command that runs `unreachable` once exit
+   returns does. *)
+Definition reports_through_write_errors (root_m wc_m : module) : Prop :=
+  forall stdin stdout read_fails room (ready : machine -> Prop)
+         (root_inst wc_inst : moduleinst)
+         (adapter_read adapter_write root_read root_write root_exit entry : funcaddr),
+    write_host stdin stdout read_fails room ready adapter_read adapter_write ->
+    (forall q, ready q ->
+       linked (snd q) root_m root_inst (root_io_imports adapter_read adapter_write) /\
+       linked (snd q) wc_m wc_inst (wc_exit_imports root_read root_write root_exit)) ->
+    exported root_m root_inst "read_byte" root_read ->
+    exported root_m root_inst "write_byte" root_write ->
+    exported root_m root_inst "exit" root_exit ->
+    exported wc_m wc_inst "_start" entry ->
+    forall q,
+      ready q ->
+      List.length (stdin (fst q)) < bound ->
+      let write_fails := Nat.ltb (room (fst q)) (List.length (report (stdin (fst q)))) in
+      exists mid,
+        stdout (fst mid) = stdout (fst q) ++ firstn (room (fst q)) (report (stdin (fst q))) /\
+        forall q' final,
+          RootContract.exit_end final ->
+          (forall f, reduce_trans (fst mid, snd mid, f,
+                                   invocation root_exit
+                                     [i32 (RootContract.command_status
+                                             (read_fails (fst q) || write_fails))])
+                                  (fst q', snd q', f, final)) ->
+          exists final',
+            (final' = final \/ (write_fails = true /\ final' = [AI_trap])) /\
+            forall f,
+              reduce_trans (fst q, snd q, f, invocation entry [])
+                           (fst q', snd q', f, final').
+
 End Execution.
 
 (* The accepted statement. root_bytes and wc_bytes are the assembled
@@ -337,10 +428,25 @@ Definition exit_status (root_bytes wc_bytes : list Byte.byte) : Prop :=
       @exit_linkable hfc memory root_m wc_m /\
       @reports_with_status hfc memory runtime root_m wc_m.
 
+(* The wc.write milestone: `_start` reports through write failures, with
+   the same linking as wc.exit. The proof is checked against this type
+   exactly:
+
+     Theorem write_status_accepted : WcContract.write_status root_bytes wc_bytes. *)
+Definition write_status (root_bytes wc_bytes : list Byte.byte) : Prop :=
+  exists root_m wc_m,
+    run_parse_module root_bytes = Some root_m /\
+    run_parse_module wc_bytes = Some wc_m /\
+    forall (hfc : host_function_class) (memory : BlockUpdateMemory)
+           (runtime : @host hfc memory),
+      @exit_linkable hfc memory root_m wc_m /\
+      @reports_through_write_errors hfc memory runtime root_m wc_m.
+
 (* wc's headline: the conjunction of its milestones, in the order
    milestones.json lists them. The acceptance check requires this shape, and
    accepts wc once every milestone's theorem is checked. A scope pull
    request adds a milestone by defining its statement above, adding it here
    and registering it in milestones.json. Proved milestones stay checked. *)
 Definition accepted (root_bytes wc_bytes : list Byte.byte) : Prop :=
-  count root_bytes wc_bytes /\ exit_status root_bytes wc_bytes.
+  count root_bytes wc_bytes /\ exit_status root_bytes wc_bytes /\
+  write_status root_bytes wc_bytes.
