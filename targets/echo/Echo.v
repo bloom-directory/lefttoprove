@@ -1032,31 +1032,51 @@ Qed.
 
 (* The comparisons the echo loop makes on the count and the index. *)
 
-(* i32.eqz on a count: zero exactly when the number is zero. *)
-Lemma eqz_cnt n :
-  wasm_bool (app_testop_i i32m TO_eqz (VAL_int32 (cnt n))) = wasm_bool (n = 0).
+(* The comparisons the echo loop makes on the count and the index.
+
+   The loop's exit test is i32.ge_u on the index against the count, and the
+   separator's test is i32.eqz on the index. Both are stated on the counts
+   the frame holds, so the arithmetic facts are the same shape as uniq's. *)
+
+(* The unsigned comparison of two counts. *)
+Lemma ltu_cnt m n : small m -> small n -> I32.ltu (cnt m) (cnt n) = Nat.ltb m n.
 Proof.
-  unfold cnt. destruct n; reflexivity.
+  intros Hm Hn. unfold I32.ltu. rewrite !unsigned_cnt by assumption.
+  destruct (Coqlib.zlt (Z.of_nat m) (Z.of_nat n)); destruct (Nat.ltb_spec m n); lia.
 Qed.
 
-(* i32.ge_u on two counts: at least when the first is at least the second,
-   provided both fit in an i32. *)
-Lemma ge_u_cnt n m :
-  small n -> small m ->
-  wasm_bool (app_relop (Relop_i (ROI_ge SX_U)) (VAL_int32 (cnt n)) (VAL_int32 (cnt m)))
-  = wasm_bool (n >= m).
+(* The equality of two counts. *)
+Lemma eq_cnt m n : small m -> small n -> I32.eq (cnt m) (cnt n) = Nat.eqb m n.
 Proof.
-  unfold cnt. rewrite <- unsigned_cnt by assumption.
-  rewrite <- unsigned_cnt by assumption.
-  unfold small in *.
-  assert (H1 : I32.unsigned (I32.repr (Z.of_nat n)) = Z.of_nat n) by reflexivity.
-  assert (H2 : I32.unsigned (I32.repr (Z.of_nat m)) = Z.of_nat m) by reflexivity.
-  rewrite H1, H2.
-  (* the unsigned comparison of two values below the limit *)
-  destruct n as [| n]; destruct m as [| m]; simpl; try reflexivity.
-  - assert (I32.max_unsigned = 4294967295%Z) as -> by reflexivity. lia.
-  - assert (I32.max_unsigned = 4294967295%Z) as -> by reflexivity. lia.
-  - assert (I32.max_unsigned = 4294967295%Z) as -> by reflexivity. lia.
+  intros Hm Hn. unfold I32.eq. rewrite !unsigned_cnt by assumption.
+  destruct (Coqlib.zeq (Z.of_nat m) (Z.of_nat n)); destruct (Nat.eqb_spec m n); lia.
+Qed.
+
+(* i32.eqz is the comparison against zero. *)
+Lemma int_eqz_eq (c : I32.int) : app_testop_i i32m TO_eqz c = I32.eq I32.zero c.
+Proof. reflexivity. Qed.
+
+Lemma small_zero : small 0.
+Proof. unfold small. lia. Qed.
+
+(* i32.eqz on the index: zero exactly when the index is zero. *)
+Lemma eqz_cnt n : small n ->
+  app_testop_i i32m TO_eqz (cnt n) = Nat.eqb n 0.
+Proof.
+  intros Hn. rewrite int_eqz_eq.
+  replace I32.zero with (cnt 0) by reflexivity.
+  rewrite (eq_cnt 0 n small_zero Hn).
+  apply Nat.eqb_sym.
+Qed.
+
+(* i32.ge_u on the index against the count: at least when the index has
+   reached the count. *)
+Lemma ge_u_cnt m n : small m -> small n ->
+  app_relop (Relop_i (ROI_ge SX_U)) (VAL_int32 (cnt m)) (VAL_int32 (cnt n)) = Nat.leb n m.
+Proof.
+  intros Hm Hn. unfold app_relop, app_relop_i. simpl.
+  rewrite (ltu_cnt m n Hm Hn).
+  destruct (Nat.ltb_spec m n); destruct (Nat.leb_spec n m); lia.
 Qed.
 
 (* The bytes echo writes for a suffix of the operand list, given that a
@@ -1065,22 +1085,26 @@ Qed.
 Fixpoint echo_bytes (sep : bool) (ops : list (list Byte.byte)) : list Byte.byte :=
   match ops with
   | [] => []
-  | o :: r =>
-      (if sep then [] else [Byte.x20]) ++ o ++
-      (match r with [] => [] | _ => Byte.x20 :: echo_bytes false r end)
+  | o :: r => (if sep then [] else [Byte.x20]) ++ o ++ echo_bytes false r
   end.
 
 
 (* echo_bytes agrees with the contract's join_operands, up to the separator
    that precedes the suffix. *)
-Lemma echo_bytes_join (ops : list (list Byte.byte)) :
+Lemma echo_bytes_sep (ops : list (list Byte.byte)) :
   echo_bytes false ops = (match ops with [] => [] | _ => Byte.x20 :: join_operands ops end).
 Proof.
   induction ops as [| o r IH]; simpl.
   - reflexivity.
-  - destruct r as [| r' r''].
-    + simpl. rewrite IH. reflexivity.
-    + simpl. rewrite IH. reflexivity.
+  - rewrite IH. reflexivity.
+Qed.
+
+Lemma echo_bytes_join (ops : list (list Byte.byte)) :
+  echo_bytes true ops = join_operands ops.
+Proof.
+  induction ops as [| o r IH]; simpl.
+  - reflexivity.
+  - rewrite echo_bytes_sep. reflexivity.
 Qed.
 
 
