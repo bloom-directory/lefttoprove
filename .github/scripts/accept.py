@@ -25,8 +25,8 @@ For each target the script:
 6. checks every assumption against the allowlist, using the Rocq checker's
    fully qualified names.
 
-The target is accepted when every milestone is proved. A milestone whose
-theorem is defined but doesn't check rejects the submission.
+A checked milestone can be accepted independently. A defined theorem that
+doesn't check rejects the submission.
 
 The submission's own compiler output goes to stderr, so it can't forge the
 markers this script reads from stdout. Only the generated Accept.v and the
@@ -113,6 +113,12 @@ def load_milestones(trusted, name):
         for field in ("statement", "theorem"):
             if not isinstance(entry.get(field), str) or not IDENT.fullmatch(entry[field]):
                 raise Rejected(f"{where}: bad {field} for {identifier}")
+        # The headline is the conjunction of the milestones. A milestone that
+        # used `accepted` itself would have to be renamed, along with its
+        # proof, before a scope pull request could add a second one.
+        if entry["statement"] == "accepted":
+            raise Rejected(f"{where}: give {identifier} its own statement; "
+                           "`accepted` is the conjunction of the milestones")
         requires = entry.setdefault("requires", [])
         if not isinstance(requires, list) or not all(isinstance(item, str) for item in requires):
             raise Rejected(f"{where}: requires must be a list of milestone ids for {identifier}")
@@ -143,6 +149,40 @@ def regular_file(path):
     return path
 
 
+def rocq_code(text):
+    """The text with Rocq comments, which nest, and string literals blanked.
+    As in Rocq, a string inside a comment can't end the comment."""
+    out, depth, i, in_string = [], 0, 0, False
+    while i < len(text):
+        if in_string:
+            if text[i] == '"':
+                if text[i + 1:i + 2] == '"':  # "" is an escaped quote
+                    i += 2
+                    continue
+                in_string = False
+            i += 1
+        elif text[i] == '"':
+            in_string = True
+            i += 1
+        elif text.startswith("(*", i):
+            depth += 1
+            i += 2
+        elif depth and text.startswith("*)", i):
+            depth -= 1
+            i += 2
+        else:
+            if not depth:
+                out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
+# A proof states only milestone theorems. A theorem about a headline,
+# `accepted`, would break when a scope pull request adds a milestone, and
+# only a change to the proof could fix it.
+HEADLINE = re.compile(r"(?<![\w'.])(?:[A-Za-z_][\w']*\.)*accepted(?![\w'])")
+
+
 def proof_sources(submission, target):
     """The submission's .v files, by file name. Contract.v comes from the
     base branch and ArtifactBytes.v is written by this script."""
@@ -157,6 +197,10 @@ def proof_sources(submission, target):
             if path.name in sources:
                 raise Rejected(f"{path}: another source folder has a file with this name")
             sources[path.name] = regular_file(path)
+            found = HEADLINE.search(rocq_code(path.read_text()))
+            if found:
+                raise Rejected(f"{path}: mentions the headline {found.group(0)}; "
+                               "prove each milestone's statement instead")
     return sources
 
 
@@ -437,23 +481,22 @@ def check_target(config, name, trusted, submission, image, any_wasm_tools, allow
         report["proved"].append(identifier)
         axioms.update(result["axioms"])
     report["axioms"] = sorted(axioms)
-    report["accepted"] = not report["open"]
+    report["all_milestones_proved"] = not report["open"]
     return report
 
 
 def required_milestones(target, obligation, base_proved):
-    """What a proof pull request must prove: the milestone it claims, or
-    every milestone for a whole-target claim, and every milestone the base
-    branch already proves."""
+    """Preserve existing proofs and require the named milestone when given."""
     ids = [entry["id"] for entry in target["milestones"]]
     if obligation and obligation not in ids:
         raise Rejected(f"{obligation} is not a milestone in the base branch's milestones.json. "
                        "Land its scope first.")
-    claimed = [obligation] if obligation else ids
-    return [identifier for identifier in ids if identifier in claimed or identifier in base_proved]
+    return [identifier for identifier in ids if identifier == obligation or identifier in base_proved]
 
 
-def check_required(report, required):
+def check_required(report, required, *, claim=False):
+    if claim and not report["proved"]:
+        raise Rejected("A proof submission must prove at least one milestone", report)
     missing = [identifier for identifier in required if identifier not in report["proved"]]
     if missing:
         raise Rejected("Not proved: " + ", ".join(missing), report)
@@ -490,7 +533,7 @@ def write_bundle(destination, revision, image_id, config, reports):
             (folder / f"{artifact}.wasm").write_bytes(wasm)
         manifest["targets"][name] = {
             "statement": target["statement"],
-            "accepted": report["accepted"],
+            "accepted": report["all_milestones_proved"],
             "milestones": [
                 {"id": entry["id"],
                  "statement": milestone_statement(target, entry),
@@ -529,8 +572,8 @@ def summary(name, target, report, error=None):
         lines.append("")
     if error:
         lines.append(f"**Rejected.** {error}")
-    elif report["accepted"]:
-        lines.append("**Accepted.** Assumptions: " + ", ".join(f"`{axiom}`" for axiom in report["axioms"]))
+    elif report["all_milestones_proved"]:
+        lines.append("**All registered milestones proved.** Assumptions: " + ", ".join(f"`{axiom}`" for axiom in report["axioms"]))
     else:
         lines.append("**Checked, open milestones remain.** Assumptions: "
                      + (", ".join(f"`{axiom}`" for axiom in report["axioms"]) or "none"))
@@ -551,8 +594,8 @@ def main(argv=None):
                         help="export checked Wasm and a manifest to a new directory")
     parser.add_argument("--require", choices=["checked", "claim"], default="checked",
                         help="checked: every milestone the proof defines must check (default). "
-                        "claim: also require the claimed milestone, or every milestone without "
-                        "--obligation, and every milestone the trusted tree proves")
+                        "claim: require at least one checked milestone, the named milestone "
+                        "when supplied, and every milestone the trusted tree proves")
     parser.add_argument("--obligation", default="", help="the milestone a proof pull request claims")
     args = parser.parse_args(argv)
     if args.require == "claim" and args.all:
@@ -594,7 +637,7 @@ def main(argv=None):
                 required = required_milestones(target, args.obligation.strip(), base["proved"])
             report = check_target(config, name, trusted, submission, image, args.any_wasm_tools, allowlist,
                                   capture_wasm=bool(args.replay_bundle))
-            check_required(report, required)
+            check_required(report, required, claim=args.require == "claim")
             if args.replay_bundle:
                 report["checked_wasm"] = bundle_target(config["targets"][name], report)
                 reports[name] = report
@@ -610,7 +653,7 @@ def main(argv=None):
             print(f"{name}: {identifier} proved with " + ", ".join(report["milestones"][identifier]["axioms"]))
         for identifier in report["open"]:
             print(f"::notice::{name}: {identifier} is open")
-        print(f"{name}: " + ("accepted" if report["accepted"] else "not accepted yet, open milestones remain"))
+        print(f"{name}: {len(report['proved'])}/{len(target['milestones'])} milestones proved")
         write_summary(summary(name, target, report))
     if args.replay_bundle and not status:
         write_bundle(args.replay_bundle, revision, image, config, reports)
