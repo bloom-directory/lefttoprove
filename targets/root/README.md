@@ -16,7 +16,7 @@ The byte-at-a-time choice keeps the interface and proof small. Dropping the prog
 
 ## Replay the proof
 
-Use Rocq 9.0.1 and build [WasmCert-Rocq](https://github.com/WasmCert/WasmCert-Rocq) at commit `58a3d3f8b7af4dc8aa9351f254a9e672643b21f8`. Follow the upstream opam dependency setup for that revision. With the dependencies installed in the active switch, build the required library targets from the WasmCert checkout:
+Use Rocq 9.2.0 and build [WasmCert-Rocq](https://github.com/WasmCert/WasmCert-Rocq) at commit `ca398b783ee58063d967891c0e149f6bd51d00ed`. Follow the upstream opam dependency setup for that revision. With the dependencies installed in the active switch, build the required library targets from the WasmCert checkout:
 
 ```sh
 opam exec -- dune build theories/opsem.vo theories/binary_format_parser.vo

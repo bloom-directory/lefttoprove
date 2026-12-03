@@ -91,6 +91,8 @@ def main():
     for name in ("wasmcert", "compcert", "parseque"):
         files[f"licenses/{name}.txt"] = dependencies[f"{name}-license"]
     files["licenses/lefttoprove.txt"] = source("LICENSE")
+    if git("ls-tree", "--name-only", revision, "--", "NOTICE"):
+        files["licenses/lefttoprove-notice.txt"] = source("NOTICE")
 
     milestones = {}
     artifacts = {}
