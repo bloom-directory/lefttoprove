@@ -1139,4 +1139,365 @@ Proof.
 Qed.
 
 
+
+(* --- the separator's conditional --- *)
+
+(* The if/else rules, in the run_code shape. uniq has the same pair. *)
+Lemma if_true_rule q f stack c b1 b2 rest :
+  c <> Wasm_int.int_zero i32m ->
+  reduce_trans (at_code q f (run_code (num c :: stack) (BI_if empty_block b1 b2 :: rest)))
+               (at_code q f (run_code stack (BI_block empty_block b1 :: rest))).
+Proof.
+  intro Hc. apply rt_step. unfold run_code at 1. rewrite v_to_e_list_snoc, <- List.app_assoc.
+  eapply r_label with (lh := LH_base (rev stack) (to_e_list rest))
+    (es := [v_to_e (num c); AI_basic (BI_if empty_block b1 b2)])
+    (es' := [AI_basic (BI_block empty_block b1)]).
+  - apply r_simple, rs_if_true. exact Hc.
+  - reflexivity.
+  - reflexivity.
+Qed.
+
+Lemma if_false_rule q f stack b1 b2 rest :
+  reduce_trans (at_code q f (run_code (num I32.zero :: stack) (BI_if empty_block b1 b2 :: rest)))
+               (at_code q f (run_code stack (BI_block empty_block b2 :: rest))).
+Proof.
+  apply rt_step. unfold run_code at 1. rewrite v_to_e_list_snoc, <- List.app_assoc.
+  eapply r_label with (lh := LH_base (rev stack) (to_e_list rest))
+    (es := [v_to_e (num I32.zero); AI_basic (BI_if empty_block b1 b2)])
+    (es' := [AI_basic (BI_block empty_block b2)]).
+  - apply r_simple, rs_if_false. reflexivity.
+  - reflexivity.
+  - reflexivity.
+Qed.
+
+(* Entering a block whose body reduces to nothing, and continuing after it. *)
+Lemma block_rule q q' f f' stack body rest :
+  reduce_trans (at_code q f (to_e_list body)) (at_code q' f' []) ->
+  reduce_trans (at_code q f (run_code stack (BI_block empty_block body :: rest)))
+               (at_code q' f' (run_code stack rest)).
+Proof.
+  intro Hbody.
+  set (hole := LH_rec (rev stack) 0 [] (LH_base [] []) (to_e_list rest) : lholed 1).
+  eapply step_then.
+  { eapply r_label with (lh := LH_base (rev stack) (to_e_list rest))
+      (es := [AI_basic (BI_block empty_block body)]).
+    - eapply r_block with (vs := []) (t1s := []) (t2s := []); reflexivity.
+    - reflexivity.
+    - reflexivity. }
+  eapply rt_trans.
+  { pose proof (lift_hole hole _ _ _ _ _ _ Hbody) as H.
+    simpl in H. rewrite List.app_nil_r in H. exact H. }
+  apply rt_step.
+  eapply r_label with (lh := LH_base (rev stack) (to_e_list rest))
+    (es := [AI_label 0 [] []]) (es' := []).
+  - apply r_simple, rs_label_const. reflexivity.
+  - reflexivity.
+  - unfold run_code. reflexivity.
+Qed.
+
+
+(* The code of a frame, written as an instruction list rather than a value
+   stack plus code. *)
+Lemma body_start q f code finish :
+  reduce_trans (at_code q f (run_code [] code)) finish ->
+  reduce_trans (at_code q f (to_e_list code)) finish.
+Proof. exact (fun H => H). Qed.
+
+
+(* The space, as the value the write call takes. *)
+Lemma space_value : num (I32.repr 32) = byte_value Byte.x20.
+Proof. reflexivity. Qed.
+
+
+(* The space is written and dropped, and the code continues. *)
+Lemma write_space_run (stdout : host_state -> list Byte.byte)
+    (ready : machine -> Prop)
+    q q1 f
+    (Hinst : f_inst f = echo_inst)
+    (Hwrite : write_event stdout q Byte.x20 q1) :
+  reduce_trans
+    (at_code q f (run_code [num (I32.repr 32)] (BI_call 2%N :: BI_drop :: nil)))
+    (at_code q1 f (run_code [] nil)).
+Proof.
+  unfold write_event in Hwrite.
+  destruct Hwrite as [Hgood Hwcall].
+  destruct Hwcall as [Hwred Hwstdout].
+  eapply rt_trans.
+  { apply (call_root_write_run_code stdout q q1 f Byte.x20 (BI_drop :: nil)); [exact Hinst |].
+    split; [exact Hgood |]. split; [exact Hwred |]. exact Hwstdout. }
+  apply drop_rule.
+Qed.
+
+
+(* A true boolean is not zero. *)
+Lemma bool_nonzero : wasm_bool true <> Wasm_int.int_zero i32m.
+Proof. intro Heq. apply (f_equal I32.unsigned) in Heq. discriminate. Qed.
+
+
+(* Skipping past the end of a list leaves nothing. *)
+Lemma skipn_length_nil (l : list Byte.byte) : List.skipn (List.length l) l = [].
+Proof. induction l as [| x l IH]; simpl; [reflexivity | exact IH]. Qed.
+
+(* --- the separator, as one reduction --- *)
+
+(* The separator writes a space before every operand but the first.
+
+   The index is local 1 of echo's frame. The conditional is i32.eqz on the
+   index: zero means the first operand, which gets no space.
+
+   The value stack is empty and the code after the conditional is `code`. The
+   two cases -- index zero and index not zero -- land in different places,
+   because the zero case writes no space, so this lemma is for the
+   non-zero case; the zero case is `sep_runs_zero` below. *)
+Lemma sep_runs (stdout : host_state -> list Byte.byte)
+    (ready : machine -> Prop)
+    q f (n : nat) code
+    (Hinst : f_inst f = echo_inst)
+    (Hready : ready q) :
+  n <> 0 ->
+  small n ->
+  write_model stdout ready ->
+  exists q1,
+    ready q1 /\
+    stdout (fst q1) = stdout (fst q) ++ [Byte.x20] /\
+    reduce_trans
+      (at_code q f (run_code [num (cnt n)] (BI_testop T_i32 TO_eqz :: BI_if empty_block []
+                 [ literal 32; BI_call 2%N; BI_drop ] :: code)))
+      (at_code q1 f (run_code [] code)).
+Proof.
+  intros Hn Hsmall Hwrites.
+  (* the host writes the space *)
+  destruct (Hwrites q Byte.x20 Hready) as [q1 [Hready1 Hwrite]].
+  unfold write_event in Hwrite.
+  destruct Hwrite as [Hgood Hwcall].
+  destruct Hwcall as [Hwred Hwstdout].
+  exists q1. split; [exact Hready1 |].
+  split; [exact Hwstdout |].
+  (* the eqz: zero exactly when n = 0 *)
+  eapply rt_trans.
+  { apply (local_step q f [] [num (cnt n)] [BI_testop T_i32 TO_eqz]
+        (BI_if empty_block [] [ literal 32; BI_call 2%N; BI_drop ] :: code) q f
+        [num (wasm_bool (app_testop_i i32m TO_eqz (cnt n)))]).
+    apply r_simple, rs_testop_i32. }
+  (* the boolean on the stack is wasm_bool (Nat.eqb n 0), and n <> 0, so it is
+     wasm_bool false = I32.zero: the else branch. *)
+  assert (Hzero : num (wasm_bool (app_testop_i i32m TO_eqz (cnt n))) = num I32.zero).
+  { rewrite (eqz_cnt n Hsmall).
+    apply Nat.eqb_neq in Hn. rewrite Hn.
+    unfold wasm_bool. reflexivity. }
+  rewrite Hzero. simpl.
+  (* n <> 0, so the boolean is false and we take the else branch *)
+  eapply rt_trans.
+  { apply if_false_rule. }
+  (* the else branch: write the space *)
+  eapply rt_trans.
+  { apply block_rule.
+    apply body_start. unfold literal.
+    eapply rt_trans; [apply const_rule |].
+    eapply rt_trans.
+    { apply (write_space_run stdout ready q q1 f); [exact Hinst |].
+      split; [exact Hgood |]. split; [exact Hwred |]. exact Hwstdout. }
+    apply rt_refl. }
+  apply rt_refl.
+Qed.
+
+(* The first operand gets no space: the conditional takes the empty branch. *)
+Lemma sep_runs_zero (stdout : host_state -> list Byte.byte)
+    (ready : machine -> Prop)
+    q f code
+    (Hready : ready q) :
+  small 0 ->
+  reduce_trans
+    (at_code q f (run_code [num (cnt 0)] (BI_testop T_i32 TO_eqz :: BI_if empty_block []
+               [ literal 32; BI_call 2%N; BI_drop ] :: code)))
+    (at_code q f (run_code [] code)).
+Proof.
+  intro Hsmall.
+  eapply rt_trans.
+  { apply (local_step q f [] [num (cnt 0)] [BI_testop T_i32 TO_eqz]
+        (BI_if empty_block [] [ literal 32; BI_call 2%N; BI_drop ] :: code) q f
+        [num (wasm_bool (app_testop_i i32m TO_eqz (cnt 0)))]).
+    apply r_simple, rs_testop_i32. }
+  (* the boolean on the stack is wasm_bool (Nat.eqb 0 0) = wasm_bool true: the
+     then branch, which is empty. *)
+  assert (Htrue : num (wasm_bool (app_testop_i i32m TO_eqz (cnt 0))) = num (wasm_bool true)).
+  { rewrite (eqz_cnt 0 Hsmall). unfold wasm_bool. reflexivity. }
+  rewrite Htrue. simpl.
+  eapply rt_trans.
+  { apply if_true_rule. exact bool_nonzero. }
+  apply block_rule. apply rt_refl.
+Qed.
+
+
+
+
+Definition echo_within_wrapper (caller : frame) (arity : nat)
+    (c : host_state * store_record * frame * list administrative_instruction)
+    : host_state * store_record * frame * list administrative_instruction :=
+  let '(hs, s, f, code) := c in
+  (hs, s, caller, [AI_frame arity f [AI_label arity [] code]]).
+
+Lemma echo_lift_into_wrapper caller arity start finish :
+  reduce_trans start finish ->
+  reduce_trans (echo_within_wrapper caller arity start) (echo_within_wrapper caller arity finish).
+Proof.
+  intro Hrun; induction Hrun.
+  - apply rt_step.
+    destruct x as [[[hs s] f] es], y as [[[hs' s'] f'] es']; simpl in *.
+    apply r_frame.
+    eapply r_label with (lh := LH_rec [] arity [] (LH_base [] []) []).
+    + exact H.
+    + simpl; now rewrite List.app_nil_r.
+    + simpl; now rewrite List.app_nil_r.
+  - apply rt_refl.
+  - eapply rt_trans; eauto.
+Qed.
+
+(* Run a function body inside the frame and label that invocation creates,
+   then return its results to the caller. *)
+Lemma invoke_native q q' caller a inst type_index locals code ts1 ts2 args defaults
+    results final :
+  lookup_N (s_funcs (snd q)) a =
+    Some (FC_func_native (Tf ts1 ts2) inst (Build_module_func type_index locals code)) ->
+  List.length args = List.length ts1 ->
+  default_vals locals = Some defaults ->
+  List.length results = List.length ts2 ->
+  const_list (v_to_e_list results) = true ->
+  reduce_trans (at_code q (Build_frame (args ++ defaults) inst) (to_e_list code))
+               (at_code q' final (v_to_e_list results)) ->
+  reduce_trans (at_code q caller (invocation a args))
+               (at_code q' caller (v_to_e_list results)).
+Proof.
+  intros Hentry Hargs Hdefaults Hlength Hconst Hbody.
+  eapply step_then.
+  - eapply r_invoke_native with (vs := args) (ts1 := ts1) (ts2 := ts2) (ts := locals)
+      (defaults := defaults) (n := List.length args); try reflexivity; try eassumption.
+    symmetry; exact Hargs.
+  - eapply rt_trans with (y := echo_within_wrapper caller (List.length ts2)
+        (at_code q' final (v_to_e_list results))).
+    + exact (echo_lift_into_wrapper caller (List.length ts2) _ _ Hbody).
+    + cbn [echo_within_wrapper at_code fst snd]. eapply step_then.
+      * apply r_frame, r_simple, rs_label_const. exact Hconst.
+      * apply rt_step, r_simple, rs_local_const.
+        -- exact Hconst.
+        -- unfold v_to_e_list. now rewrite List.length_map.
+Qed.
+
+(* write_operand's body, run in the callee's frame [arg; pos; byte], is the
+   loop's label: that is what enter_wo is. *)
+
+
+
+(* write_operand's body, run in the callee's frame, is the loop's label. *)
+Lemma write_operand_body_run (q : machine) (arg : nat) :
+  reduce_trans
+    (at_code q (Build_frame ([num (cnt arg)] ++ [num I32.zero; num I32.zero]) echo_inst)
+               (to_e_list write_operand_body))
+    (at_code q (Build_frame ([num (cnt arg)] ++ [num I32.zero; num I32.zero]) echo_inst)
+               enter_wo).
+Proof.
+  apply rt_step.
+  eapply r_label with (lh := LH_base [] []).
+  - eapply r_block with (tb := empty_block) (vs := []) (t1s := []) (t2s := []); reflexivity.
+  - reflexivity.
+  - reflexivity.
+Qed.
+
+(* --- the call to write_operand --- *)
+
+(* The store entry for write_operand, given the linking. *)
+Lemma echo_own_operand (s : store_record) (inst : moduleinst) :
+  linked s echo_module inst (echo_imports root_count root_byte root_write) ->
+  exists own_operand,
+    lookup_N (s_funcs s) own_operand =
+      Some (FC_func_native operand_type inst write_operand_code).
+Proof.
+  intro Hlink.
+  destruct (echo_linked_shape s inst root_count root_byte root_write Hlink)
+    as [a [b [c [Hfuncs [Ha _]]]]].
+  exists a. exact Ha.
+Qed.
+
+(* The call to write_operand, which is the module's own function at index 3.
+
+   write_operand takes the operand's index and writes that operand's bytes to
+   stdout, until root's argument interface answers -1 at the end of it. Its
+   frame is the argument followed by its two locals, so the call runs in a
+   fresh frame [arg; pos; byte] with pos and byte zero.
+
+   The bytes written are the operand's bytes from `pos` onwards, and the
+   call returns in a frame whose position is the operand's length. *)
+Lemma write_operand_call (stdout : host_state -> list Byte.byte)
+    (operands : list (list Byte.byte)) (ready : machine -> Prop)
+    q f (arg : nat) (op : list Byte.byte) code
+    (Hinst : f_inst f = echo_inst)
+    (Hready : ready q)
+    (Hg : echo_good q)
+    (Hnth : nth_error operands arg = Some op)
+    (Haddr : addressable operands)
+    (Hbytes : byte_model stdout operands ready)
+    (Hwrites : write_model stdout ready) :
+  exists q1,
+    ready q1 /\
+    stdout (fst q1) = stdout (fst q) ++ op /\
+    reduce_trans
+      (at_code q f (run_code [num (cnt arg)] (BI_call 3%N :: code)))
+      (at_code q1 f
+        (run_code [] code)).
+Proof.
+  intros.
+  (* the store entry for write_operand, and its place in the instance *)
+  destruct (echo_linked_shape (snd q) echo_inst root_count root_byte root_write (proj2 Hg))
+    as [oa [ob [oc [Hfuncs [Ha [_ _]]]]]].
+  (* what write_operand does, for this operand *)
+  assert (Hk : 0 + List.length op = List.length op) by lia.
+  (* wo_runs' frame is [arg; pos; byte] with the position at 0 and the byte at
+     zero; that is the callee's frame *)
+  assert (Hframe : Build_frame ([num (cnt arg)] ++ [num I32.zero; num I32.zero]) echo_inst
+                  = Build_frame [num (cnt arg); num (cnt 0); num I32.zero] echo_inst)
+    by reflexivity.
+  destruct (wo_runs stdout operands ready arg op Hnth Haddr
+              (List.length op) 0 I32.zero q Hk Hready Hbytes Hwrites)
+    as [q1 [b1 [Hready1 [Hout1 Hrun1]]]].
+  exists q1. split; [exact Hready1 |].
+  split.
+  { (* the operand is written whole: skipn past its end is empty *)
+    (* wo_runs says stdout q1 = stdout q ++ skipn (length op) op, and skipping
+       past the end of the operand leaves nothing, so stdout q1 = stdout q.
+       The goal wants stdout q ++ op = stdout q1, and op is the whole operand. *)
+    (* wo_runs gives stdout q1 = stdout q ++ skipn 0 op = stdout q ++ op *)
+    change (stdout (fst q1) = stdout (fst q) ++ op) in Hout1.
+    exact Hout1. }
+  (* the call itself *)
+  assert (Hlookup : lookup_N (inst_funcs (f_inst f)) 3%N = Some oa).
+  { rewrite Hinst, Hfuncs. reflexivity. }
+  (* write_operand is the module's own function at index 3 of its own function
+     space as well: the imports are 0, 1 and 2. *)
+  eapply rt_trans.
+  { apply (call_rule q q1 f [] 3%N oa [num (cnt arg)] [] code).
+    - exact Hlookup.
+    - (* the call itself is the invoke_native below *)
+      apply (invoke_native q q1 f oa echo_inst 3%N
+               [T_num T_i32; T_num T_i32] write_operand_body
+               [T_num T_i32] []
+               [num (cnt arg)] [num I32.zero; num I32.zero] []
+               (Build_frame [num (cnt arg); num (cnt (List.length op)); num b1] echo_inst));
+        try reflexivity.
+      - exact Ha.
+       - (* the body: the block around write_operand's loop. It runs in the
+            callee's frame, whose byte local starts at zero, and lands on the
+            loop's label, which is enter_wo; wo_runs then says what the loop
+            writes. *)
+         eapply rt_trans.
+         { apply (write_operand_body_run q arg). }
+         (* the frame wo_runs uses is the callee's frame, written flat *)
+         change (reduce_trans
+                   (at_code q (Build_frame [num (cnt arg); num (cnt 0); num I32.zero] echo_inst)
+                              enter_wo)
+                   (at_code q1 (Build_frame [num (cnt arg); num (cnt (List.length op)); num b1] echo_inst) [])).
+         exact Hrun1.
+      }
+  apply rt_refl.
+Qed.
+
 End Execution.
