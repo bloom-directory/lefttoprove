@@ -90,6 +90,22 @@ Definition echo_tail2 : expr := echo_oper1 ++ echo_oper3.
 Definition echo_inner : expr :=
   echo_test ++ sep_body ++ echo_tail2.
 
+Lemma to_e_list_app (xs ys : list basic_instruction) :
+  to_e_list (xs ++ ys) = to_e_list xs ++ to_e_list ys.
+Proof. unfold to_e_list. apply map_app. Qed.
+
+(* The body's first instruction, so the step rules can fire on it: the loop
+   body is an append, and to_e_list of an append does not reduce on its
+   own. *)
+Lemma echo_inner_code :
+  to_e_list echo_inner =
+    AI_basic (BI_local_get 1%N) :: to_e_list (echo_test2 ++ sep_body ++ echo_tail2).
+Proof.
+  unfold echo_inner, echo_test.
+  rewrite to_e_list_app. simpl.
+  reflexivity.
+Qed.
+
 Definition echo_loop := BI_loop empty_block echo_inner.
 
 (* After the loop, the line ends with LF. *)
@@ -374,6 +390,7 @@ Qed.
 
 Lemma v_to_e_list_app xs ys : v_to_e_list (xs ++ ys) = v_to_e_list xs ++ v_to_e_list ys.
 Proof. unfold v_to_e_list. apply List.map_app. Qed.
+
 
 Lemma v_to_e_list_snoc stack v :
   v_to_e_list (rev (v :: stack)) = v_to_e_list (rev stack) ++ [v_to_e v].
@@ -1141,6 +1158,11 @@ Fixpoint echo_bytes (sep : bool) (ops : list (list Byte.byte)) : list Byte.byte 
   end.
 
 
+(* One operand and the rest, in the shape the byte equation uses. *)
+Lemma echo_bytes_cons (sep : bool) (o : list Byte.byte) (r : list (list Byte.byte)) :
+  echo_bytes sep (o :: r) = (if sep then [] else [Byte.x20]) ++ o ++ echo_bytes false r.
+Proof. reflexivity. Qed.
+
 (* echo_bytes agrees with the contract's join_operands, up to the separator
    that precedes the suffix. *)
 Lemma echo_bytes_sep (ops : list (list Byte.byte)) :
@@ -1626,30 +1648,212 @@ Proof.
     + simpl. reflexivity.
     + simpl. exact (IH n).
 Qed.
-(* --- the final assembly --- *)
 
-(* The exported "echo" is the module's own function at index 4 of the
-   instance's function table, and the store holds its code. *)
-Lemma echo_entry_func (s : store_record) inst entry0
-    root_count0 root_byte0 root_write0 :
-  linked s echo_module inst (echo_imports root_count0 root_byte0 root_write0) ->
-  exported echo_module inst "echo" entry0 ->
-  lookup_N (s_funcs s) entry0 = Some (FC_func_native empty_type inst echo_code).
-Proof.
-  intros Hlink Hentry.
-  destruct (echo_linked_shape s inst root_count0 root_byte0 root_write0 Hlink)
-    as [oa [ob [oc [Hfuncs [Hoperand [Hecho Hstart]]]]]].
-  pose proof (echo_export_echo inst entry0 Hentry) as Hex.
-  rewrite Hfuncs in Hex. cbn in Hex.
-  injection Hex as Hex. subst entry0.
-  exact Hecho.
-Qed.
+(* --- the loop of echo, over the operand list --- *)
 
-(* The contract's echo_output is the proof's echo_bytes plus the LF. *)
-Lemma echo_output_eq (operands : list (list Byte.byte)) :
-  EchoContract.echo_output operands = echo_bytes true operands ++ [Byte.x0a].
+(* echo writes every operand, separated by one space, and then LF.
+
+   The loop's frame holds the count (local 0) and the operand index
+   (local 1). The count is what root's arg_count answered, which is the
+   number of operands; the index says how far along the loop is.
+
+   The induction is over the operands still to write. At the index n the
+   loop writes the separator (unless n is zero), then the operand at n,
+   then advances the index; when no operands are left the loop leaves
+   and the LF is written afterwards. *)
+Lemma echo_loop_run (stdout : host_state -> list Byte.byte)
+    (operands : list (list Byte.byte)) (ready : machine -> Prop)
+    (Hlink : forall q, ready q -> echo_good q) :
+  forall (ops : list (list Byte.byte)) (n : nat) q,
+    List.length ops + n = List.length operands ->
+    ops = List.skipn n operands ->
+    ready q ->
+    addressable operands ->
+    byte_model stdout operands ready ->
+    write_model stdout ready ->
+    exists q',
+      ready q' /\
+      stdout (fst q') = stdout (fst q) ++ echo_bytes (Nat.eqb n 0) ops /\
+      reduce_trans
+        (at_code q (Build_frame [num (cnt (List.length operands)); num (cnt n)] echo_inst)
+                   (in_echo (run_code [] echo_inner)))
+        (at_code q' (Build_frame [num (cnt (List.length operands));
+                               num (cnt (List.length operands))] echo_inst)
+                   (to_e_list echo_tail)).
 Proof.
-  unfold EchoContract.echo_output. rewrite echo_bytes_join. reflexivity.
+  intros ops. induction ops as [| o ops' IH].
+  - intros n q Hlen Hskip Hready Haddr Hbytes Hwrites.
+    (* no operands left: the index has reached the count, so the loop leaves *)
+    assert (Hn : n = List.length operands).
+    { simpl in Hlen. lia. }
+    subst n.
+    destruct Haddr as [Hcnt _].
+    assert (Hsmalllen : small (List.length operands)).
+    { unfold small, i32_limit in *. lia. }
+    exists q. split; [exact Hready|]. split.
+    { rewrite app_nil_r. reflexivity. }
+    eapply rt_trans with
+      (y := at_code q (Build_frame [num (cnt (List.length operands));
+                                 num (cnt (List.length operands))] echo_inst)
+                 (in_echo (run_code [] (BI_br 1%N :: (sep_body ++ echo_tail2))))).
+    { (* the body, up to the branch out of the loop *)
+      unfold in_echo.
+      apply lift_hole.
+      (* the body is an append, so expose its head for the step rules *)
+      change (reduce_trans
+        (at_code q (Build_frame [num (cnt (List.length operands));
+                                num (cnt (List.length operands))] echo_inst)
+                   (run_code [] (BI_local_get 1%N :: (echo_test2 ++ sep_body ++ echo_tail2))))
+        (at_code q (Build_frame [num (cnt (List.length operands));
+                                num (cnt (List.length operands))] echo_inst)
+                   (run_code [] (BI_br 1%N :: (sep_body ++ echo_tail2))))).
+      eapply rt_trans.
+      { apply get_rule with (j := 1%N). reflexivity. }
+      eapply rt_trans.
+      { apply get_rule with (j := 0%N). reflexivity. }
+      eapply rt_trans.
+      { apply relop_rule. }
+      eapply rt_trans.
+      { (* the index has reached the count: leave the loop *)
+        rewrite (ge_u_cnt (List.length operands) (List.length operands)
+                 Hsmalllen Hsmalllen).
+        rewrite Nat.leb_refl. unfold wasm_bool. simpl.
+        apply br_if_true_rule. }
+      (* the code after the branch is the separator and the rest *)
+      change (reduce_trans
+        (at_code q (Build_frame [num (cnt (List.length operands));
+                                num (cnt (List.length operands))] echo_inst)
+                   (run_code [] (BI_br 1%N :: (sep_body ++ echo_tail2))))
+        (at_code q (Build_frame [num (cnt (List.length operands));
+                                num (cnt (List.length operands))] echo_inst)
+                   (run_code [] (BI_br 1%N :: (sep_body ++ echo_tail2))))).
+      apply rt_refl.
+    }
+    { (* the branch out of the loop lands on the LF *)
+      apply echo_exit_rest. }
+  - intros n q Hlen Hskip Hready Haddr Hbytes Hwrites.
+    (* the loop's frame: the count in local 0, the index in local 1 *)
+    set (f := Build_frame [num (cnt (List.length operands)); num (cnt n)] echo_inst).
+    assert (Hnlt : n < List.length operands).
+    { simpl in Hlen. lia. }
+    (* the operand at the index *)
+    assert (Hskip1 : List.skipn n operands = o :: ops').
+    { symmetry. exact Hskip. }
+    assert (Hnth : nth_error operands n = Some o).
+    { apply (skipn_nth_inv operands n o ops'). exact Hskip1. }
+    (* the operands after it *)
+    assert (Hskip' : ops' = List.skipn (S n) operands).
+    { symmetry. rewrite skipn_succ'. rewrite Hskip1. reflexivity. }
+    destruct Haddr as [Hcnt Hforall].
+    assert (Hsmalllen : small (List.length operands)).
+    { unfold small, i32_limit in *. lia. }
+    assert (Hsmalln : small n).
+    { unfold small. unfold small in Hsmalllen.
+      (* the index is below the count, and the count is below the limit *)
+      assert (Hlt : (Z.of_nat n < Z.of_nat (List.length operands))%Z) by lia.
+      lia. }
+    (* the separator *)
+    destruct (sep_run stdout ready q f n (echo_oper1 ++ echo_oper3)
+                (eq_refl : f_inst f = echo_inst) Hready Hsmalln Hwrites)
+      as [q1 [Hready1 [Hsep Hredsep]]].
+    (* the operand *)
+    destruct (write_operand_call stdout operands ready q1 f n o (echo_oper3)
+                (eq_refl : f_inst f = echo_inst) Hready1 (Hlink q1 Hready1)
+                Hnth (conj Hcnt Hforall) Hbytes Hwrites)
+      as [q2 [Hready2 [Hop Hredop]]].
+    (* the rest of the loop *)
+    assert (Hk : List.length ops' + S n = List.length operands).
+    { simpl in Hlen. lia. }
+    destruct (IH (S n) q2 Hk Hskip' Hready2 (conj Hcnt Hforall) Hbytes Hwrites)
+      as [q3 [Hready3 [Hout3 Hrun3]]].
+    exists q3. split; [exact Hready3|]. split.
+    { (* the bytes *)
+      rewrite Hout3, Hop, Hsep.
+      (* the tail of the loop runs with the separator's own index *)
+      assert (Hsn : Nat.eqb (S n) 0 = false) by (apply Nat.eqb_neq; lia).
+      rewrite Hsn.
+      rewrite echo_bytes_cons.
+      (* the two sides differ only in where the appends associate *)
+      rewrite !List.app_assoc.
+      reflexivity. }
+    (* the reduction *)
+    eapply rt_trans with
+      (y := at_code q2 (Build_frame [num (cnt (List.length operands));
+                                  num (cnt (S n))] echo_inst)
+                  (in_echo (run_code [] (BI_br 0%N :: nil))))
+      (z := at_code q3 (Build_frame [num (cnt (List.length operands));
+                                   num (cnt (List.length operands))] echo_inst)
+                    (to_e_list echo_tail)).
+    { (* the body, up to the branch back to the loop's head *)
+      apply lift_hole.
+      change (reduce_trans
+        (at_code q (Build_frame [num (cnt (List.length operands));
+                                num (cnt n)] echo_inst)
+                   (run_code [] (BI_local_get 1%N :: (echo_test2 ++ sep_body ++ echo_tail2))))
+        (at_code q2 (Build_frame [num (cnt (List.length operands));
+                                 num (cnt (S n))] echo_inst)
+                   (run_code [] (BI_br 0%N :: nil)))).
+      eapply rt_trans.
+      { apply get_rule with (j := 1%N). reflexivity. }
+      eapply rt_trans.
+      { apply get_rule with (j := 0%N). reflexivity. }
+      eapply rt_trans.
+      { apply relop_rule. }
+      eapply rt_trans.
+      { (* the index is below the count: stay in the loop *)
+        rewrite (ge_u_cnt n (List.length operands) Hsmalln Hsmalllen).
+        (* the count is above the index, so the comparison is false *)
+        assert (Hleb : Nat.leb (List.length operands) n = false).
+        { apply (proj2 (Nat.leb_gt (List.length operands) n)). exact Hnlt. }
+        rewrite Hleb.
+        unfold wasm_bool. simpl. apply br_if_false_rule. }
+      eapply rt_trans.
+      { (* the separator's index *)
+        apply get_rule with (j := 1%N). reflexivity. }
+      eapply rt_trans.
+      { exact Hredsep. }
+      eapply rt_trans.
+      { (* the operand's index *)
+        apply get_rule with (j := 1%N). reflexivity. }
+      eapply rt_trans.
+      { exact Hredop. }
+      eapply rt_trans.
+      { (* the index, to advance it *)
+        apply get_rule with (j := 1%N). reflexivity. }
+      eapply rt_trans.
+      { apply const_rule. }
+      eapply rt_trans.
+      { apply add_rule. }
+      eapply rt_trans.
+      { apply set_rule with (j := 1%N)
+          (locs := [num (cnt (List.length operands)); num (cnt (S n))]).
+        - simpl. lia.
+        - rewrite cnt_succ. reflexivity. }
+      (* the frame's instance is the loop's own *)
+      assert (Hf : f_inst f = echo_inst) by reflexivity.
+      rewrite Hf.
+      apply rt_refl.
+    }
+    { (* the back edge, then the loop's head, then the induction hypothesis *)
+      eapply rt_trans with
+        (y := at_code q2 (Build_frame [num (cnt (List.length operands));
+                                    num (cnt (S n))] echo_inst)
+                        (in_echo (run_code [] echo_inner)))
+        (z := at_code q3 (Build_frame [num (cnt (List.length operands));
+                                     num (cnt (List.length operands))] echo_inst)
+                      (to_e_list echo_tail)).
+      { eapply rt_trans with
+          (y := at_code q2 (Build_frame [num (cnt (List.length operands));
+                                       num (cnt (S n))] echo_inst)
+                           enter_echo)
+          (z := at_code q2 (Build_frame [num (cnt (List.length operands));
+                                       num (cnt (S n))] echo_inst)
+                      (in_echo (run_code [] echo_inner))).
+        { (* the back edge: the loop's head again *)
+          apply echo_repeat. }
+        { (* the loop's head, unrolled *)
+          apply echo_unroll. } }
+      { exact Hrun3. } }
 Qed.
 
 End Execution.
