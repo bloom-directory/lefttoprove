@@ -52,19 +52,40 @@ Definition write_operand_code : module_func :=
    The separator is a BLOCK nested inside the loop body, so it is named
    separately: the loop body is the exit test, then the separator block, then
    the operand's bytes and the index's advance. *)
-Definition sep_body : expr :=
+Definition echo_sep1 : expr :=
   [ BI_local_get 1%N; BI_testop T_i32 TO_eqz;
     BI_if empty_block [] [ literal 32; BI_call 2%N; BI_drop ] ].
+Definition echo_sep2 : expr :=
+  [ BI_testop T_i32 TO_eqz; BI_if empty_block [] [ literal 32; BI_call 2%N; BI_drop ] ].
 
-Definition echo_test : expr :=
-  [ BI_local_get 1%N; BI_local_get 0%N; BI_relop T_i32 (Relop_i (ROI_ge SX_U));
-    BI_br_if 1%N ].
+Definition sep_body : expr := echo_sep1.
 
-Definition echo_tail2 : expr :=
-  [ BI_local_get 1%N; BI_call 3%N;
-    BI_local_get 1%N; literal 1; BI_binop T_i32 (Binop_i BOI_add);
+(* The exit test, split so that the chain can name the tail of each step.
+   The test is: the index (local 1) against the count (local 0), unsigned;
+   when the index has reached the count the loop is left. *)
+Definition echo_test2 : expr :=
+  [ BI_local_get 0%N; BI_relop T_i32 (Relop_i (ROI_ge SX_U)); BI_br_if 1%N ].
+Definition echo_test3 : expr := [ BI_relop T_i32 (Relop_i (ROI_ge SX_U)); BI_br_if 1%N ].
+Definition echo_test4 : expr := [ BI_br_if 1%N ].
+
+Definition echo_test : expr := (BI_local_get 1%N) :: echo_test2.
+
+Definition echo_oper1 : expr := [ BI_local_get 1%N; BI_call 3%N ].
+Definition echo_oper2 : expr := [ BI_call 3%N ].
+Definition echo_oper3 : expr :=
+  [ BI_local_get 1%N; literal 1; BI_binop T_i32 (Binop_i BOI_add);
     BI_local_set 1%N;
     BI_br 0%N ].
+Definition echo_oper4 : expr :=
+  [ literal 1; BI_binop T_i32 (Binop_i BOI_add);
+    BI_local_set 1%N;
+    BI_br 0%N ].
+Definition echo_oper5 : expr :=
+  [ BI_binop T_i32 (Binop_i BOI_add); BI_local_set 1%N; BI_br 0%N ].
+Definition echo_oper6 : expr := [ BI_local_set 1%N; BI_br 0%N ].
+Definition echo_oper7 : expr := [ BI_br 0%N ].
+
+Definition echo_tail2 : expr := echo_oper1 ++ echo_oper3.
 
 Definition echo_inner : expr :=
   echo_test ++ sep_body ++ echo_tail2.
@@ -1138,8 +1159,6 @@ Proof.
   - rewrite echo_bytes_sep. reflexivity.
 Qed.
 
-
-
 (* --- the separator's conditional --- *)
 
 (* The if/else rules, in the run_code shape. uniq has the same pair. *)
@@ -1498,6 +1517,113 @@ Proof.
          exact Hrun1.
       }
   apply rt_refl.
+Qed.
+
+
+
+
+
+(* --- the exit, and the LF that follows it --- *)
+
+(* The LF, as the value the write call takes. *)
+Lemma lf_value : num (I32.repr 10) = byte_value Byte.x0a.
+Proof. reflexivity. Qed.
+
+(* The LF is written and dropped, and the code continues. *)
+Lemma write_lf_run (stdout : host_state -> list Byte.byte)
+    (ready : machine -> Prop)
+    q q1 f
+    (Hinst : f_inst f = echo_inst)
+    (Hwrite : write_event stdout q Byte.x0a q1) :
+  reduce_trans
+    (at_code q f (run_code [num (I32.repr 10)] (BI_call 2%N :: BI_drop :: nil)))
+    (at_code q1 f (run_code [] nil)).
+Proof.
+  unfold write_event in Hwrite.
+  destruct Hwrite as [Hgood Hwcall].
+  unfold write_call in Hwcall.
+  destruct Hwcall as [Hwred Hwstdout].
+  eapply rt_trans.
+  { apply (call_root_write_run_code stdout q q1 f Byte.x0a (BI_drop :: nil)); [exact Hinst |].
+    split; [exact Hgood |]. split; [exact Hwred |]. exact Hwstdout. }
+  apply drop_rule.
+Qed.
+
+(* The loop is left when the index has reached the count. The branch out of
+   the loop lands on the LF write, which is what the block's continuation is. *)
+Lemma echo_exit_rest q f rest :
+  reduce_trans (at_code q f (in_echo (run_code [] (BI_br 1%N :: rest)))) (at_code q f (to_e_list echo_tail)).
+Proof.
+  apply rt_step.
+  eapply r_label with (lh := LH_base [] (to_e_list echo_tail)).
+  - apply r_simple.
+    eapply rs_br with (vs := []) (i := 1)
+      (lh := LH_rec [] 0 [AI_basic echo_loop] (LH_base [] (to_e_list rest ++ [])) []); reflexivity.
+  - reflexivity.
+  - reflexivity.
+Qed.
+
+
+(* --- the separator, for any index --- *)
+
+(* The separator writes a space before every operand but the first. The
+   conditional is i32.eqz on the index, so the index decides. This is
+   sep_runs and sep_runs_zero in one statement. *)
+Lemma sep_run (stdout : host_state -> list Byte.byte)
+    (ready : machine -> Prop)
+    q f (n : nat) code
+    (Hinst : f_inst f = echo_inst)
+    (Hready : ready q) :
+  small n ->
+  write_model stdout ready ->
+  exists q1,
+    ready q1 /\
+    stdout (fst q1) = stdout (fst q) ++ (if Nat.eqb n 0 then [] else [Byte.x20]) /\
+    reduce_trans
+      (at_code q f (run_code [num (cnt n)]
+                 (BI_testop T_i32 TO_eqz :: BI_if empty_block []
+                    [ literal 32; BI_call 2%N; BI_drop ] :: code)))
+      (at_code q1 f (run_code [] code)).
+Proof.
+  intros Hsmall Hwrites.
+  destruct (Nat.eq_dec n 0) as [Hn|Hn].
+  - subst n.
+    assert (Hred : reduce_trans
+              (at_code q f (run_code [num (cnt 0)] (BI_testop T_i32 TO_eqz :: BI_if empty_block []
+                         [ literal 32; BI_call 2%N; BI_drop ] :: code)))
+              (at_code q f (run_code [] code))).
+    { apply (sep_runs_zero stdout ready q f code Hready). exact Hsmall. }
+    exists q. split; [exact Hready|]. split; [rewrite app_nil_r; reflexivity|exact Hred].
+  - destruct (sep_runs stdout ready q f n code Hinst Hready Hn Hsmall Hwrites)
+      as [q1 [Hready1 [Hout Hred]]].
+    exists q1. split; [exact Hready1|]. split.
+    { assert (Heq : Nat.eqb n 0 = false) by (apply Nat.eqb_neq; exact Hn).
+      rewrite Heq. simpl. exact Hout. }
+    exact Hred.
+Qed.
+
+(* --- the operand list, from a suffix --- *)
+
+(* The operand at the position a suffix starts at. *)
+Lemma skipn_nth_inv {A} (l : list A) (n : nat) (x : A) (r : list A) :
+  List.skipn n l = x :: r -> nth_error l n = Some x.
+Proof.
+  revert l n x r.
+  induction l as [| y l IH]; intros n x r H.
+  - destruct n; simpl in H; discriminate.
+  - destruct n as [| n].
+    + simpl in H. injection H as Hy Hl. subst y. simpl. reflexivity.
+    + simpl in H. simpl. apply IH with (x := x) (r := r). exact H.
+Qed.
+
+Lemma skipn_succ' {A} (n : nat) (l : list A) :
+  List.skipn (S n) l = List.tl (List.skipn n l).
+Proof.
+  revert l n. induction l as [| x l IH]; intros n.
+  - destruct n; reflexivity.
+  - destruct n as [| n].
+    + simpl. reflexivity.
+    + simpl. exact (IH n).
 Qed.
 
 End Execution.
