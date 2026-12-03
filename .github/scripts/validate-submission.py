@@ -93,6 +93,18 @@ def validate_obligation(body, target):
     return lines[0].strip() if lines else ""
 
 
+def validate_provenance(body, kind, draft):
+    if draft or kind == "maintenance":
+        return
+
+    for field in ("Agent", "Model"):
+        lines = re.findall(rf"^{field}:[ \t]*([^\r\n]*)", body, re.MULTILINE)
+        value = lines[0].strip() if len(lines) == 1 else ""
+        if not value or re.fullmatch(r"<.*>", value):
+            choices = "an agent name or none" if field == "Agent" else "a model name, unknown, or none"
+            sys.exit(f"Include exactly one {field}: line with {choices}.")
+
+
 def main():
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     pull = event["pull_request"]
@@ -105,6 +117,7 @@ def main():
         sys.exit("Include exactly one Contribution: proof, scope, or maintenance line.")
 
     target, kind = targets[0].strip(), kinds[0].strip()
+    validate_provenance(body, kind, pull.get("draft", False))
     obligation = validate_obligation(body, target)
     folder = Path("targets") / target
     changes = subprocess.check_output(
