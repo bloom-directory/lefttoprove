@@ -23,9 +23,9 @@ Update SPEC.md and, when needed, Contract.v, milestones.json or fixtures.json.
 For a proof, name each milestone this PR proves. Acknowledge any contributors
 whose work is included, with their GitHub handles and evidence links.
 
-<!-- Ready-for-review proof PRs require one Agent line and one Model line.
+<!-- Ready-for-review scope and proof PRs require one Agent line and one Model line.
 Use none for both when no AI was used. Use unknown if the model is unknown.
-These fields are optional for drafts, scope, and maintenance. -->
+These fields are optional for drafts and maintenance. -->
 Agent: <agent name or none>
 Model: <model name, unknown, or none>
 

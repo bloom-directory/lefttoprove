@@ -93,8 +93,8 @@ def validate_obligation(body, target):
     return lines[0].strip() if lines else ""
 
 
-def validate_proof_provenance(body, kind, draft):
-    if kind != "proof" or draft:
+def validate_provenance(body, kind, draft):
+    if draft or kind == "maintenance":
         return
 
     for field in ("Agent", "Model"):
@@ -117,7 +117,7 @@ def main():
         sys.exit("Include exactly one Contribution: proof, scope, or maintenance line.")
 
     target, kind = targets[0].strip(), kinds[0].strip()
-    validate_proof_provenance(body, kind, pull.get("draft", False))
+    validate_provenance(body, kind, pull.get("draft", False))
     obligation = validate_obligation(body, target)
     folder = Path("targets") / target
     changes = subprocess.check_output(
