@@ -86,6 +86,109 @@ Example statuses_in_range :
   exit_status_in_range (command_status false) /\ exit_status_in_range (command_status true).
 Proof. unfold exit_status_in_range; simpl; split; split; discriminate. Qed.
 
+(* File interface, the root.preopens milestone. A command opens the file
+   named by one of its arguments, relative to one of the host's preopened
+   directories, and reads or writes it one byte per call through a handle.
+   The interface needs no shared memory: the path is an argument index, as
+   in arg_byte, and the adapter reads the path's bytes itself.
+
+   open_arg takes a preopen index, an argument index and a mode, all read as
+   unsigned i32 values. Preopen 0 is the first preopened directory. It
+   returns a handle from 0 through 2^31 - 1, or a negative error code.
+   read_file takes a handle and returns a byte, -1 at end of file or -2 on
+   failure, as read_byte does. write_file takes a handle and a byte and
+   returns 0 or 1, as write_byte does. close_file takes a handle and returns
+   0 when the host reports it closed, or 1 on failure. *)
+Inductive open_mode :=
+| ReadExisting   (* read an existing regular file *)
+| WriteTruncate  (* write, creating the file or truncating it *)
+| WriteAppend.   (* write at the end, creating the file if absent *)
+
+Definition mode_code (mode : open_mode) : Z :=
+  match mode with ReadExisting => 0 | WriteTruncate => 1 | WriteAppend => 2 end.
+
+Inductive open_event :=
+| Opened (handle : N)
+| NotFound   (* no file at the path, or no parent directory *)
+| Denied     (* the host or its preopen forbids the access *)
+| BadPath    (* the argument is absent or outside path_ok *)
+| NoPreopen  (* no preopened directory with that index *)
+| OpenFailed (* any other failure, such as a directory opened for reading *).
+
+Definition handle_in_range (handle : N) : Prop := (handle < 2 ^ 31)%N.
+
+Definition open_result (event : open_event) : Z :=
+  match event with
+  | Opened handle => Z.of_N handle
+  | NotFound => -1
+  | Denied => -2
+  | BadPath => -3
+  | NoPreopen => -4
+  | OpenFailed => -5
+  end.
+
+Definition close_result (closed : bool) : Z := if closed then 0 else 1.
+
+Example missing_is_minus_one : open_result NotFound = -1.
+Proof. reflexivity. Qed.
+
+(* The restricted relative-path grammar. A path is a nonempty sequence of
+   components separated by single slashes. Each component is nonempty, is
+   neither "." nor "..", and contains no NUL byte. So a path can't be
+   absolute, can't climb out of its preopen by name, and has no empty,
+   leading or trailing component. Symbolic links are resolved by the host
+   under its own sandbox rules. *)
+Definition slash := Byte.x2f.
+Definition dot := Byte.x2e.
+
+Fixpoint components_from (current : list Byte.byte) (path : list Byte.byte)
+  : list (list Byte.byte) :=
+  match path with
+  | [] => [List.rev current]
+  | b :: rest =>
+      if Byte.eqb b slash then List.rev current :: components_from [] rest
+      else components_from (b :: current) rest
+  end.
+
+Definition components (path : list Byte.byte) := components_from [] path.
+
+Definition component_ok (component : list Byte.byte) : bool :=
+  match component with
+  | [] => false
+  | [d] => negb (Byte.eqb d dot) && negb (Byte.eqb d Byte.x00)
+  | [d1; d2] =>
+      negb (Byte.eqb d1 dot && Byte.eqb d2 dot) &&
+      negb (Byte.eqb d1 Byte.x00) && negb (Byte.eqb d2 Byte.x00)
+  | _ => List.forallb (fun b => negb (Byte.eqb b Byte.x00)) component
+  end.
+
+Definition path_ok (path : list Byte.byte) : bool :=
+  List.forallb component_ok (components path).
+
+Example nested_path_ok : path_ok (list_byte_of_string "dir/a.txt") = true.
+Proof. reflexivity. Qed.
+
+Example three_dots_ok : path_ok (list_byte_of_string "...") = true.
+Proof. reflexivity. Qed.
+
+Example empty_path_rejected : path_ok [] = false.
+Proof. reflexivity. Qed.
+
+Example absolute_path_rejected : path_ok (list_byte_of_string "/etc/passwd") = false.
+Proof. reflexivity. Qed.
+
+Example parent_rejected : path_ok (list_byte_of_string "a/../b") = false.
+Proof. reflexivity. Qed.
+
+Example dot_rejected : path_ok (list_byte_of_string "./a") = false.
+Proof. reflexivity. Qed.
+
+Example trailing_slash_rejected : path_ok (list_byte_of_string "a/") = false.
+Proof. reflexivity. Qed.
+
+Example double_slash_rejected : path_ok (list_byte_of_string "a//b") = false.
+Proof. reflexivity. Qed.
+
 (* Shared vocabulary for statements about linked core Wasm modules. *)
 Definition byte_name := String.list_byte_of_string.
 Definition word (n : Wasm_int.Int32.int) : value := VAL_num (VAL_int32 n).
@@ -163,6 +266,18 @@ Definition root_every_import
   root_all_imports adapter_read adapter_write adapter_count adapter_byte
     module_name import_name address /\
   root_exit_imports adapter_exit module_name import_name address.
+
+(* root's file imports: root_host.open_file, root_host.read_file,
+   root_host.write_file and root_host.close_file are the host adapter's
+   functions. Any other import is linked to an arbitrary address. *)
+Definition root_file_imports
+    (adapter_open adapter_read_file adapter_write_file adapter_close : funcaddr)
+    (module_name import_name : name) (address : funcaddr) : Prop :=
+  module_name = byte_name "root_host" ->
+  (import_name = byte_name "open_file" -> address = adapter_open) /\
+  (import_name = byte_name "read_file" -> address = adapter_read_file) /\
+  (import_name = byte_name "write_file" -> address = adapter_write_file) /\
+  (import_name = byte_name "close_file" -> address = adapter_close).
 
 (* How a call to exit may end: it returns with no values, or it traps. A
    WASI Preview 1 proc_exit ends the run by unwinding the guest, which
@@ -275,6 +390,86 @@ Definition exit_forwards (root_m : module) : Prop :=
         reduce_trans (hs, s, caller, invocation entry [word status])
                      (hs', s', caller, final).
 
+(* Non-vacuity for the root.preopens milestone: some store and instance bind
+   all nine adapter imports at once and present all nine exports. *)
+Definition root_preopens_linkable (root_m : module) : Prop :=
+  exists (s : store_record) root_inst
+         adapter_read adapter_write adapter_count adapter_byte adapter_exit
+         adapter_open adapter_read_file adapter_write_file adapter_close
+         read write count byte exit open_arg read_file write_file close_file,
+    linked s root_m root_inst (fun module_name import_name address =>
+      root_every_import adapter_read adapter_write adapter_count adapter_byte adapter_exit
+        module_name import_name address /\
+      root_file_imports adapter_open adapter_read_file adapter_write_file adapter_close
+        module_name import_name address) /\
+    exported root_m root_inst "read_byte" read /\
+    exported root_m root_inst "write_byte" write /\
+    exported root_m root_inst "arg_count" count /\
+    exported root_m root_inst "arg_byte" byte /\
+    exported root_m root_inst "exit" exit /\
+    exported root_m root_inst "open_arg" open_arg /\
+    exported root_m root_inst "read_file" read_file /\
+    exported root_m root_inst "write_file" write_file /\
+    exported root_m root_inst "close_file" close_file.
+
+(* open_arg forwards its preopen index, argument index and mode to the
+   adapter in order and returns the adapter's result unchanged, for every
+   triple of i32 arguments. Only the four file imports are pinned, so the
+   export must not depend on the other imports. *)
+Definition open_forwards (root_m : module) : Prop :=
+  forall s root_inst adapter_open adapter_read_file adapter_write_file adapter_close entry,
+    linked s root_m root_inst
+      (root_file_imports adapter_open adapter_read_file adapter_write_file adapter_close) ->
+    exported root_m root_inst "open_arg" entry ->
+    forall hs hs' s' dir arg mode result,
+      (forall f, reduce_trans (hs, s, f, invocation adapter_open [word dir; word arg; word mode])
+                              (hs', s', f, [v_to_e (word result)])) ->
+      forall caller,
+        reduce_trans (hs, s, caller, invocation entry [word dir; word arg; word mode])
+                     (hs', s', caller, [v_to_e (word result)]).
+
+(* read_file forwards its handle to the adapter and returns the adapter's
+   result unchanged, for every i32 handle. *)
+Definition read_file_forwards (root_m : module) : Prop :=
+  forall s root_inst adapter_open adapter_read_file adapter_write_file adapter_close entry,
+    linked s root_m root_inst
+      (root_file_imports adapter_open adapter_read_file adapter_write_file adapter_close) ->
+    exported root_m root_inst "read_file" entry ->
+    forall hs hs' s' handle result,
+      (forall f, reduce_trans (hs, s, f, invocation adapter_read_file [word handle])
+                              (hs', s', f, [v_to_e (word result)])) ->
+      forall caller,
+        reduce_trans (hs, s, caller, invocation entry [word handle])
+                     (hs', s', caller, [v_to_e (word result)]).
+
+(* write_file forwards its handle and byte to the adapter in order and
+   returns the adapter's result unchanged, for every pair of i32 arguments. *)
+Definition write_file_forwards (root_m : module) : Prop :=
+  forall s root_inst adapter_open adapter_read_file adapter_write_file adapter_close entry,
+    linked s root_m root_inst
+      (root_file_imports adapter_open adapter_read_file adapter_write_file adapter_close) ->
+    exported root_m root_inst "write_file" entry ->
+    forall hs hs' s' handle argument result,
+      (forall f, reduce_trans (hs, s, f, invocation adapter_write_file [word handle; word argument])
+                              (hs', s', f, [v_to_e (word result)])) ->
+      forall caller,
+        reduce_trans (hs, s, caller, invocation entry [word handle; word argument])
+                     (hs', s', caller, [v_to_e (word result)]).
+
+(* close_file forwards its handle to the adapter and returns the adapter's
+   result unchanged, for every i32 handle. *)
+Definition close_file_forwards (root_m : module) : Prop :=
+  forall s root_inst adapter_open adapter_read_file adapter_write_file adapter_close entry,
+    linked s root_m root_inst
+      (root_file_imports adapter_open adapter_read_file adapter_write_file adapter_close) ->
+    exported root_m root_inst "close_file" entry ->
+    forall hs hs' s' handle result,
+      (forall f, reduce_trans (hs, s, f, invocation adapter_close [word handle])
+                              (hs', s', f, [v_to_e (word result)])) ->
+      forall caller,
+        reduce_trans (hs, s, caller, invocation entry [word handle])
+                     (hs', s', caller, [v_to_e (word result)]).
+
 End Execution.
 
 (* The root.io milestone. root_bytes is the submitted root.wasm, embedded
@@ -305,10 +500,27 @@ Definition exit (root_bytes : list Byte.byte) : Prop :=
       @root_exit_linkable hfc memory root_m /\
       @exit_forwards hfc memory runtime root_m.
 
+(* The root.preopens milestone. It adds the file interface: open_arg,
+   read_file, write_file and close_file forward to the adapter, with all
+   nine adapter imports and exports linkable at once. The proof is checked
+   against this type exactly:
+
+     Theorem preopens_accepted : RootContract.preopens root_bytes. *)
+Definition preopens (root_bytes : list Byte.byte) : Prop :=
+  exists root_m,
+    run_parse_module root_bytes = Some root_m /\
+    forall (hfc : host_function_class) (memory : BlockUpdateMemory)
+           (runtime : @host hfc memory),
+      @root_preopens_linkable hfc memory root_m /\
+      @open_forwards hfc memory runtime root_m /\
+      @read_file_forwards hfc memory runtime root_m /\
+      @write_file_forwards hfc memory runtime root_m /\
+      @close_file_forwards hfc memory runtime root_m.
+
 (* root's headline: the conjunction of its milestones, in the order
    milestones.json lists them. The acceptance check requires this shape, and
    accepts root once every milestone's theorem is checked. A scope pull
    request adds a milestone by defining its statement above, adding it here
    and registering it in milestones.json. Proved milestones stay checked. *)
 Definition accepted (root_bytes : list Byte.byte) : Prop :=
-  io root_bytes /\ exit root_bytes.
+  io root_bytes /\ exit root_bytes /\ preopens root_bytes.

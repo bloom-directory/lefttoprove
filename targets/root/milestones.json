@@ -15,6 +15,16 @@
       "statement": "exit",
       "theorem": "exit_accepted",
       "requires": []
+    },
+    {
+      "id": "root.preopens",
+      "title": "Files under a preopen",
+      "summary": "open_arg, read_file, write_file and close_file forward to the host adapter and return its results unchanged, for every i32 argument. Paths name an argument, so the interface needs no shared memory.",
+      "statement": "preopens",
+      "theorem": "preopens_accepted",
+      "requires": [
+        "root.io"
+      ]
     }
   ]
 }

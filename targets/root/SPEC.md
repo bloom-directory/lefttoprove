@@ -1,6 +1,6 @@
 # root
 
-**Status:** Open. The [byte I/O milestone](README.md) has a checked core-Wasm proof for I/O and argument forwarding. The [exit status milestone](#second-milestone-exit-status-rootexit) has a statement and fixtures and awaits a proof. The stdin-only [cat milestone](../cat/README.md) is built on the byte I/O milestone.
+**Status:** Open. The [byte I/O milestone](README.md) has a checked core-Wasm proof for I/O and argument forwarding. The [exit status milestone](#second-milestone-exit-status-rootexit) has a checked proof too. The [file milestone](#third-milestone-files-under-a-preopen-rootpreopens) has a statement and fixtures and awaits a proof. The stdin-only [cat milestone](../cat/README.md) is built on the byte I/O milestone.
 
 **Target:** A small shared WASI 0.2 support library for WebAssembly commands.
 
@@ -86,9 +86,40 @@ What the statement leaves unconstrained, a proof can't rely on:
 
 Commands that use `exit` can state their contract as "the run ends with one call to `root.exit` whose status is `command_status failed`", composing with this milestone. Moving cat, head, wc and uniq from `root_host.fail` to `root.exit` is follow-up work for each command. For a `_start` of the form `call run; call exit`, where `run` returns the status, `launch` in `Root.v` reduces the command's exit proof to its existing proof about `run`.
 
+## Third milestone: files under a preopen (root.preopens)
+
+Commands open files named on their command line, relative to a directory the host preopened, and read or write them one byte per call. The `root.preopens` milestone is proved when this theorem replays, with exactly this type:
+
+```coq
+Theorem preopens_accepted : RootContract.preopens root_bytes.
+```
+
+`preopens` is the third conjunct of root's headline `accepted`. It requires `root.io`. It says:
+
+- **Decoding.** WasmCert decodes the artifact.
+- **Interface.** `root.wasm` also exports `open_arg(dir: i32, arg: i32, mode: i32) -> i32`, `read_file(handle: i32) -> i32`, `write_file(handle: i32, byte: i32) -> i32` and `close_file(handle: i32) -> i32`. It imports `root_host.open_file`, `root_host.read_file`, `root_host.write_file` and `root_host.close_file`.
+- **Paths are arguments.** `open_arg` names the file by an argument index, counted as in `arg_byte`, so the interface still needs no shared memory: the adapter reads the path's bytes itself. `dir` picks the preopened directory, 0 for the first one the host lists. This covers the commands that open their operands, such as `cat FILE`, `head FILE` or `cp SRC DST`. Paths a command computes, and directory listing, are later work.
+- **Encodings.** `open_mode` and `mode_code`: 0 reads an existing regular file, 1 writes it, creating or truncating it, and 2 appends to it, creating it if absent. `open_event` and `open_result`: a handle from 0 through 2^31 - 1 (`handle_in_range`), or -1 not found, -2 denied, -3 bad path, -4 no such preopen and -5 any other failure. `read_file` returns what `read_byte` does (`read_result`), `write_file` what `write_byte` does (`write_result`), and `close_file` 0 or 1 (`close_result`).
+- **Path grammar.** `path_ok` is the restricted relative-path grammar: nonempty components separated by single slashes, none of them `.` or `..`, and no NUL byte. So a valid path is relative, has no empty, leading or trailing component, and can't name a parent. The examples in the contract pin the edge cases. A path outside the grammar, or an absent argument, opens nothing and returns -3.
+- **Linking.** For any instance whose function space is its imports followed by its own decoded functions, with the four file imports bound to the adapter's functions (`root_file_imports`). The other imports are arbitrary, so the file exports can't depend on them.
+- **Host.** For any adapter call that, from any frame, takes the export's arguments, runs between two host states and stores and returns one `i32`.
+- **Result.** Calling the matching export from any frame passes its arguments through unchanged and in order, for every `i32` argument, runs between the same states and returns the same `i32`.
+- **Non-vacuity.** Some store links the module with all nine adapter imports bound and all nine exports present (`root_preopens_linkable`).
+
+What the statement leaves unconstrained, a proof can't rely on:
+
+- What the adapter does with the arguments: the grammar check, the choice of preopen, the host's file lookup and permissions, and the errno mapping. As for `read_byte` and `exit`, root forwards and the adapter's behaviour is checked by fixtures. A command's contract states the file model it needs, in terms of `open_result`, `path_ok` and the read and write encodings, as cat's states its stdin model.
+- Tables, memories and globals are arbitrary.
+
+Keeping the grammar check and the error mapping in the adapter keeps root memory-free. Moving the grammar check into root, over `arg_byte`, so that a theorem rather than a fixture shows a bad path never reaches the host, is a candidate next milestone.
+
+Adding the file imports moves root's own functions from index 5 to index 9. Commands name root's functions through the `witness_*` addresses in `Root.v` and build root's linking from `witness_split`, `witness_import_types`, `witness_import_bindings` and `witness_own_funcs`, so a proof of this milestone changes `Root.v` and `root.wat`, and the command proofs replay unchanged.
+
 ## Checked by fixtures, not by the theorem
 
 The [exit fixtures](fixtures.json) record the process status Wasmtime 42.0.1 reports through the Preview 1 adapter for each status passed to `exit`. They also cover a status out of range, code after `exit` that never runs, a return from `_start` without `exit`, and a trap, which exits with 134 and is not a command status.
+
+The [file fixtures](fixtures.json), marked `root.preopens`, record what a small fixture driver, `fio MODE PATH`, observes through the Preview 1 adapter under Wasmtime 51.0.0 with a sandbox directory preopened as `.` (`--dir SANDBOX::.`). Mode 0 copies the file to stdout; modes 1 and 2 copy stdin into it. The driver exits 0 on success, 10 + n when `open_arg` returns -n, 2 on a read or write failure and 3 when `close_file` fails. They cover an empty file, NUL bytes, a nested path, a symbolic link inside the preopen, a missing file and a missing parent directory, a file without read permission, a symbolic link out of the preopen, each kind of path outside `path_ok`, an absent argument, a run with no preopen, a directory, an unknown mode, and writing: creating, truncating, appending, a read-only file and a directory. The Preview 1 adapter maps `path_open`'s `noent` and `notdir` to -1, `acces`, `perm` and `notcapable` to -2, and every other error to -5, and returns -5 for anything but a regular file.
 
 For byte I/O, root has no fixtures of its own. The Preview 1 adapter in [wasi-p1.wat](wasi-p1.wat) is exercised by [cat's](../cat/README.md) Wasmtime checks, which cover binary input, EOF and injected read and write errors. Its argument functions are exercised by the fixtures of commands that take arguments.
 
