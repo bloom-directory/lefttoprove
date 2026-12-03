@@ -4,6 +4,10 @@
   (import "root_host" "arg_count" (func $arg_count (result i32)))
   (import "root_host" "arg_byte" (func $arg_byte (param i32 i32) (result i32)))
   (import "root_host" "exit" (func $exit (param i32)))
+  (import "root_host" "open_file" (func $open_file (param i32 i32 i32) (result i32)))
+  (import "root_host" "read_file" (func $read_file (param i32) (result i32)))
+  (import "root_host" "write_file" (func $write_file (param i32 i32) (result i32)))
+  (import "root_host" "close_file" (func $close_file (param i32) (result i32)))
 
   ;; read_byte returns 0..255, -1 for EOF, or -2 for an I/O error.
   (func (export "read_byte") (result i32)
@@ -29,4 +33,10 @@
   ;; generic failure. The Preview 1 adapter's exit does not return.
   (func (export "exit") (param $status i32)
     local.get $status
-    call $exit))
+    call $exit)
+
+  ;; File calls use the adapter function directly, preserving its address.
+  (export "open_arg" (func $open_file))
+  (export "read_file" (func $read_file))
+  (export "write_file" (func $write_file))
+  (export "close_file" (func $close_file)))

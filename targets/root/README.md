@@ -1,6 +1,6 @@
-# root byte I/O, arguments and exit
+# root byte I/O, arguments, exit and files under a preopen
 
-This is the first slice of the [root brief](SPEC.md). It defines five operations in a separate core Wasm module so future utilities can reuse the same imports.
+This is the first slice of the [root brief](SPEC.md). It defines nine operations in a separate core Wasm module so future utilities can reuse the same imports.
 
 | Export | Contract at the adapter boundary |
 | --- | --- |
@@ -9,6 +9,10 @@ This is the first slice of the [root brief](SPEC.md). It defines five operations
 | `arg_count() -> i32` | Return the number of command-line arguments, not counting the program name. |
 | `arg_byte(arg: i32, pos: i32) -> i32` | Return byte `pos` of argument `arg` as 0 through 255, or `-1` when `pos` is past the end of that argument or `arg` is past the last argument. Both are read as unsigned. Argument 0 is the first argument after the program name. |
 | `exit(status: i32)` | Pass the status to the adapter unchanged, and return or trap as the adapter's call does. 0 is success and 1 the generic failure. Commands keep the status from 0 through 125. |
+| `open_arg(dir, arg, mode) -> i32` | Open the relative path in argument `arg` under preopen `dir`. Modes 0, 1 and 2 read, create or truncate, and append respectively. The adapter returns a handle or a negative error from the [file contract](SPEC.md#third-milestone-files-under-a-preopen-rootpreopens). |
+| `read_file(handle) -> i32` | Return the next byte, -1 at EOF, or -2 on failure. |
+| `write_file(handle, byte) -> i32` | Write one byte and return 0 on success or 1 on failure. |
+| `close_file(handle) -> i32` | Close an open handle and return 0 on success or 1 on failure. |
 
 `root.wat` forwards the calls to `root_host`. It declares no memory and has no start function, and a command needs no shared memory to use it. The example adapter in `wasi-p1.wat` supplies blocking stdin and stdout through WASI Preview 1. It requests one byte per call, treats a successful zero-byte read as EOF, and treats any write count other than one as failure. On first use of an argument function it copies the arguments into its own memory with `args_sizes_get` and `args_get`, growing the memory if needed, and skips `argv[0]`. It caches the remaining argument lengths once, so looking up any byte takes constant time after loading. It traps if the host fails to supply the arguments. Its `exit` calls `proc_exit`, which ends the run and doesn't return. [cat](../cat/README.md) is the first command built on it. The same core interface can be linked to a WASI 0.2 adapter.
 
@@ -35,6 +39,18 @@ The script assembles and embeds `root.wasm`, compiles the contract and proof, pr
 `io_accepted` in [Root.v](Root.v) proves `RootContract.io`, the `root.io` milestone, for the assembled module. root's headline `RootContract.accepted` is the conjunction of its milestones in [milestones.json](milestones.json). The statement and what it pins are in the [SPEC](SPEC.md#first-milestone-byte-io-and-argument-forwarding). The proof checks that WasmCert decodes the complete module to the expected imports, exports, signatures and bodies. From the closed linking definition it derives the instance's function space and stored bodies, then builds a finite execution of each export around the adapter call. It also gives a store that links the module, for the non-vacuity conjunct. `exit_accepted` proves `RootContract.exit`, the `root.exit` milestone. `exit` passes its status to the adapter's call. When the adapter returns, `exit` returns with no values. When the adapter traps, as Preview 1's `proc_exit` does under WasmCert, the trap leaves `exit`'s label and frame (`invoke_native_trap`). Its witness binds all five adapter imports at once. Commands reuse that store: `witness_store_with` puts their own functions from `witness_next` on, and `linked_weaken` drops the import bindings a command's statement doesn't pin. Commands name root's functions through `witness_read`, `witness_adapter_read` and the other `witness_*` addresses, and their own through `witness_at k`. A command whose contract states linking differently builds root's part from `witness_split`, `witness_import_types`, `witness_import_bindings` and `witness_own_funcs`, as wc and uniq do. So a change to root's imports or exports changes only Root.v.
 
 The replay uses WasmCert's experimental decoder and reports its upstream transitive assumptions, which include classical logic, functional extensionality and abstract SIMD functions. The proved bodies contain no SIMD, and the proofs introduce no local axioms.
+
+## File forwarding and fixtures
+
+`preopens_accepted` proves that every file export resolves to its corresponding imported adapter function. Wasm re-exports preserve the function address, so an invocation from any frame has exactly the arguments, result and host-state transition specified by the contract. The linking witness supplies all nine bindings simultaneously.
+
+The Preview 1 adapter expects Wasmtime's preopened directories at consecutive descriptors beginning at 3. It validates argument paths, opens regular files relative to the selected preopen, and tracks guest handles in its own table. The registered fixtures cover the adapter's filesystem behavior. Run them on a Unix host as an unprivileged user, with Wasmtime 51.0.0, wasm-tools 1.252.0 and Python 3 on PATH.
+
+```sh
+python3 targets/root/check-preopens.py
+```
+
+Assembled with wasm-tools 1.252.0, the SHA-256 of `root.wasm` is `12c68782125ebcfe84980a60080f5e4c233ffc2811eeea6f0c5580aa298773f4`.
 
 ## Step lemmas
 
