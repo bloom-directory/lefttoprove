@@ -1626,5 +1626,30 @@ Proof.
     + simpl. reflexivity.
     + simpl. exact (IH n).
 Qed.
+(* --- the final assembly --- *)
+
+(* The exported "echo" is the module's own function at index 4 of the
+   instance's function table, and the store holds its code. *)
+Lemma echo_entry_func (s : store_record) inst entry0
+    root_count0 root_byte0 root_write0 :
+  linked s echo_module inst (echo_imports root_count0 root_byte0 root_write0) ->
+  exported echo_module inst "echo" entry0 ->
+  lookup_N (s_funcs s) entry0 = Some (FC_func_native empty_type inst echo_code).
+Proof.
+  intros Hlink Hentry.
+  destruct (echo_linked_shape s inst root_count0 root_byte0 root_write0 Hlink)
+    as [oa [ob [oc [Hfuncs [Hoperand [Hecho Hstart]]]]]].
+  pose proof (echo_export_echo inst entry0 Hentry) as Hex.
+  rewrite Hfuncs in Hex. cbn in Hex.
+  injection Hex as Hex. subst entry0.
+  exact Hecho.
+Qed.
+
+(* The contract's echo_output is the proof's echo_bytes plus the LF. *)
+Lemma echo_output_eq (operands : list (list Byte.byte)) :
+  EchoContract.echo_output operands = echo_bytes true operands ++ [Byte.x0a].
+Proof.
+  unfold EchoContract.echo_output. rewrite echo_bytes_join. reflexivity.
+Qed.
 
 End Execution.
