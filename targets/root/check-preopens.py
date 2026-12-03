@@ -31,8 +31,17 @@ def populate(directory):
 def check(fixture, command, driver):
     with tempfile.TemporaryDirectory() as temp:
         sandbox = Path(temp)
-        populate(sandbox)
-        preopen = [] if fixture["name"] == "no preopen" else ["--dir", f"{sandbox}::."]
+        preopen = []
+        if "preopens" in fixture:
+            for index, files in enumerate(fixture["preopens"]):
+                directory = sandbox / f"dir{index}"
+                directory.mkdir()
+                for name, hex_bytes in files.items():
+                    (directory / name).write_bytes(bytes.fromhex(hex_bytes))
+                preopen.extend(["--dir", f"{directory}::{directory.name}"])
+        else:
+            populate(sandbox)
+            preopen = ["--dir", f"{sandbox}::."]
         program, *args = shlex.split(fixture["start"])
         if program != "fio":
             raise ValueError(f"unknown fixture driver {program}")

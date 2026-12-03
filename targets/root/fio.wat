@@ -29,9 +29,24 @@
       br $next)
     unreachable)
 
+  ;; fio pair PATH opens PATH in both preopens before consuming either file.
+  (func $pair (result i32)
+    (local $first i32) (local $second i32)
+    (local.set $first (call $open (i32.const 0) (i32.const 1) (i32.const 0)))
+    (local.set $second (call $open (i32.const 1) (i32.const 1) (i32.const 0)))
+    (if (i32.lt_s (local.get $first) (i32.const 0)) (then (return (i32.const 5))))
+    (if (i32.lt_s (local.get $second) (i32.const 0)) (then (return (i32.const 5))))
+    (if (call $copy (i32.const 0) (local.get $first)) (then (return (i32.const 2))))
+    (if (call $close (local.get $first)) (then (return (i32.const 3))))
+    (if (call $copy (i32.const 0) (local.get $second)) (then (return (i32.const 2))))
+    (call $close (local.get $second)))
+
   (func $run (result i32)
     (local $mode i32) (local $handle i32) (local $status i32)
-    (local.set $mode (i32.sub (call $arg_byte (i32.const 0) (i32.const 0)) (i32.const 48)))
+    (local.set $mode (call $arg_byte (i32.const 0) (i32.const 0)))
+    (if (i32.eq (local.get $mode) (i32.const 112)) ;; 'p' for pair
+      (then (return (call $pair))))
+    (local.set $mode (i32.sub (local.get $mode) (i32.const 48)))
     (local.set $handle (call $open (i32.const 0) (i32.const 1) (local.get $mode)))
     (if (i32.lt_s (local.get $handle) (i32.const 0))
       (then (return (i32.sub (i32.const 10) (local.get $handle)))))
