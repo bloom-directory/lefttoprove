@@ -1,0 +1,98 @@
+[
+  {
+    "name": "trailing slashes",
+    "args": [
+      "/usr/bin/tool///"
+    ],
+    "stdinHex": "",
+    "stdoutHex": "746f6f6c0a",
+    "exitStatus": 0
+  },
+  {
+    "name": "repeated slashes with matching suffix",
+    "args": [
+      "//tmp///archive.tar///",
+      ".tar"
+    ],
+    "stdinHex": "",
+    "stdoutHex": "617263686976650a",
+    "exitStatus": 0
+  },
+  {
+    "name": "whole component matches suffix",
+    "args": [
+      "/tmp/tool///",
+      "tool"
+    ],
+    "stdinHex": "",
+    "stdoutHex": "746f6f6c0a",
+    "exitStatus": 0
+  },
+  {
+    "name": "missing suffix",
+    "args": [
+      "dir/report.txt"
+    ],
+    "stdinHex": "",
+    "stdoutHex": "7265706f72742e7478740a",
+    "exitStatus": 0
+  },
+  {
+    "name": "no slash with matching suffix",
+    "args": [
+      "report.txt",
+      ".txt"
+    ],
+    "stdinHex": "",
+    "stdoutHex": "7265706f72740a",
+    "exitStatus": 0
+  },
+  {
+    "name": "no slash or suffix",
+    "args": [
+      "report"
+    ],
+    "stdinHex": "",
+    "stdoutHex": "7265706f72740a",
+    "exitStatus": 0
+  },
+  {
+    "name": "nonmatching suffix",
+    "args": [
+      "dir/report.txt",
+      ".csv"
+    ],
+    "stdinHex": "",
+    "stdoutHex": "7265706f72742e7478740a",
+    "exitStatus": 0
+  },
+  {
+    "name": "empty suffix",
+    "args": [
+      "dir/report.txt",
+      ""
+    ],
+    "stdinHex": "",
+    "stdoutHex": "7265706f72742e7478740a",
+    "exitStatus": 0
+  },
+  {
+    "name": "dot components are lexical",
+    "args": [
+      "dir/../"
+    ],
+    "stdinHex": "",
+    "stdoutHex": "2e2e0a",
+    "exitStatus": 0
+  },
+  {
+    "name": "leading hyphen operand",
+    "args": [
+      "-report.txt",
+      ".txt"
+    ],
+    "stdinHex": "",
+    "stdoutHex": "2d7265706f72740a",
+    "exitStatus": 0
+  }
+]
