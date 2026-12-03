@@ -23,7 +23,10 @@ Update SPEC.md and, when needed, Contract.v, milestones.json or fixtures.json.
 For a proof, name each milestone this PR proves. Acknowledge any contributors
 whose work is included, with their GitHub handles and evidence links.
 
-Agent: <agent name, or none>
-Model: <model name, or none>
+<!-- Ready-for-review proof PRs require one Agent line and one Model line.
+Use none for both when no AI was used. Use unknown if the model is unknown.
+These fields are optional for drafts, scope, and maintenance. -->
+Agent: <agent name or none>
+Model: <model name, unknown, or none>
 
 By opening this pull request, I agree to publish this contribution under Apache-2.0.

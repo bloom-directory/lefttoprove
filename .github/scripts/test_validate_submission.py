@@ -9,6 +9,7 @@ validate_scope = validator["validate_scope"]
 validate_maintenance = validator["validate_maintenance"]
 validate_obligation = validator["validate_obligation"]
 validate_proof_changes = validator["validate_proof_changes"]
+validate_proof_provenance = validator["validate_proof_provenance"]
 
 
 class RocqTokenTests(unittest.TestCase):
@@ -64,6 +65,26 @@ class ProofTests(unittest.TestCase):
         for name in ("Contract.v", "milestones.json"):
             with self.subTest(name=name), self.assertRaisesRegex(SystemExit, "scope submission"):
                 validate_proof_changes(folder, ["targets/root/Root.v", f"targets/root/{name}"])
+
+
+class ProofProvenanceTests(unittest.TestCase):
+    def test_accepts_names_human_only_and_unknown_model(self):
+        for body in ("Agent: Example Agent\r\nModel: Example Model v2\r\n",
+                     "Agent: none\nModel: none",
+                     "Agent: Example Agent\nModel: unknown"):
+            with self.subTest(body=body):
+                validate_proof_provenance(body, "proof", draft=False)
+
+    def test_ready_proofs_reject_missing_blank_placeholder_and_duplicate_fields(self):
+        for field, other in (("Agent", "Model: none"), ("Model", "Agent: none")):
+            for line in ("", f"{field}: \t", f"{field}: <fill in>", f"{field}: one\n{field}: two"):
+                with self.subTest(field=field, line=line), self.assertRaisesRegex(SystemExit, f"{field}:"):
+                    validate_proof_provenance(f"{other}\n{line}", "proof", draft=False)
+
+    def test_optional_for_drafts_scope_and_maintenance(self):
+        for kind, draft in (("proof", True), ("scope", False), ("maintenance", False)):
+            with self.subTest(kind=kind, draft=draft):
+                validate_proof_provenance("", kind, draft)
 
 
 class MaintenanceTests(unittest.TestCase):
