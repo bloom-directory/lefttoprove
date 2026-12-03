@@ -1856,4 +1856,93 @@ Proof.
       { exact Hrun3. } }
 Qed.
 
+(* --- the bridge: the contract's host model, in the proof's shape --- *)
+
+(* The contract's linking hypothesis, read as the proof's `echo_good`: for a
+   ready state, both instances are linked in its store. *)
+Lemma echo_good_of_linked (ready : machine -> Prop)
+    (Hlinked : forall q, ready q ->
+       echo_linked root_module echo_module root_inst echo_inst
+         adapter_read adapter_write adapter_count adapter_byte
+         root_count root_byte root_write q) :
+  forall q, ready q -> echo_good q.
+Proof.
+  intros q Hq. unfold echo_good. exact (Hlinked q Hq).
+Qed.
+
+(* The contract's host model answers a byte call from any ready state, and
+   the answer is the contract's own `byte_call`. The proof's byte model
+   wants that same answer, with the linking fact added. *)
+Lemma echo_byte_model_of_host_model
+    (stdout : host_state -> list Byte.byte)
+    (operands : list (list Byte.byte))
+    (ready : machine -> Prop)
+    (Hgood : forall q, ready q -> echo_good q)
+    (Hmodel : host_model stdout operands adapter_count adapter_byte adapter_write ready) :
+  byte_model stdout operands ready.
+Proof.
+  unfold byte_model.
+  intros q index position Hq.
+  destruct Hmodel as [_ [Hbyte _]].
+  destruct (Hbyte q index position Hq) as [q' [Hq' Hcall]].
+  exists q'. split; [exact Hq' |].
+  split; [exact (Hgood q Hq) | exact Hcall].
+Qed.
+
+(* The same, for a write. *)
+Lemma echo_write_model_of_host_model
+    (stdout : host_state -> list Byte.byte)
+    (operands : list (list Byte.byte))
+    (ready : machine -> Prop)
+    (Hgood : forall q, ready q -> echo_good q)
+    (Hmodel : host_model stdout operands adapter_count adapter_byte adapter_write ready) :
+  write_model stdout ready.
+Proof.
+  unfold write_model.
+  intros q b Hq.
+  destruct Hmodel as [_ [_ Hwrite]].
+  destruct (Hwrite q b Hq) as [q' [Hq' Hcall]].
+  exists q'. split; [exact Hq' |].
+  split; [exact (Hgood q Hq) | exact Hcall].
+Qed.
+
+(* The same, for the argument-count call: from a ready state, the host
+   answers with the number of operands and stays ready. *)
+Lemma echo_count_event_of_host_model
+    (stdout : host_state -> list Byte.byte)
+    (operands : list (list Byte.byte))
+    (ready : machine -> Prop)
+    (Hgood : forall q, ready q -> echo_good q)
+    (Hmodel : host_model stdout operands adapter_count adapter_byte adapter_write ready) :
+  forall q, ready q -> exists q', ready q' /\ count_event stdout operands q q'.
+Proof.
+  intros q Hq.
+  destruct Hmodel as [Hcount _].
+  destruct (Hcount q Hq) as [q' [Hq' Hcall]].
+  exists q'. split; [exact Hq' |].
+  split; [exact (Hgood q Hq) | exact Hcall].
+Qed.
+
+(* The bridge, in the shape the statement uses it: the contract's linking
+   hypothesis and its host model give the proof's byte and write models.
+   This is what discharges the `byte_model` and `write_model` hypotheses
+   the loop and the separator take. *)
+Lemma echo_models_of_contract
+    (stdout : host_state -> list Byte.byte)
+    (operands : list (list Byte.byte))
+    (ready : machine -> Prop)
+    (Hlinked : forall q, ready q ->
+       echo_linked root_module echo_module root_inst echo_inst
+         adapter_read adapter_write adapter_count adapter_byte
+         root_count root_byte root_write q)
+    (Hmodel : host_model stdout operands adapter_count adapter_byte adapter_write ready) :
+  byte_model stdout operands ready /\ write_model stdout ready.
+Proof.
+  split.
+  - apply (echo_byte_model_of_host_model stdout operands ready
+             (echo_good_of_linked ready Hlinked) Hmodel).
+  - apply (echo_write_model_of_host_model stdout operands ready
+             (echo_good_of_linked ready Hlinked) Hmodel).
+Qed.
+
 End Execution.
