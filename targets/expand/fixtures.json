@@ -1,0 +1,123 @@
+[
+  {
+    "name": "empty input",
+    "args": [
+      "-t",
+      "4"
+    ],
+    "stdinHex": "",
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "tab at column zero",
+    "args": [
+      "-t",
+      "4"
+    ],
+    "stdinHex": "0958",
+    "stdoutHex": "2020202058",
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "tab at a positive stop",
+    "args": [
+      "-t",
+      "4"
+    ],
+    "stdinHex": "6162636409580a",
+    "stdoutHex": "6162636420202020580a",
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "one column before the stop",
+    "args": [
+      "-t",
+      "4"
+    ],
+    "stdinHex": "61626309580a",
+    "stdoutHex": "61626320580a",
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "tab between stops",
+    "args": [
+      "-t",
+      "3"
+    ],
+    "stdinHex": "6162636465095a",
+    "stdoutHex": "6162636465205a",
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "consecutive tabs",
+    "args": [
+      "-t",
+      "3"
+    ],
+    "stdinHex": "09095a",
+    "stdoutHex": "2020202020205a",
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "LF resets the column",
+    "args": [
+      "-t",
+      "4"
+    ],
+    "stdinHex": "61620a09580a6109630a",
+    "stdoutHex": "61620a20202020580a61202020630a",
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "unit interval",
+    "args": [
+      "-t",
+      "1"
+    ],
+    "stdinHex": "61090921",
+    "stdoutHex": "61202021",
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "spaces and punctuation",
+    "args": [
+      "-t",
+      "5"
+    ],
+    "stdinHex": "207e097c0a207e",
+    "stdoutHex": "207e2020207c0a207e",
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "zero-padded interval",
+    "args": [
+      "-t",
+      "004"
+    ],
+    "stdinHex": "2e092e",
+    "stdoutHex": "2e2020202e",
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "largest interval with no tab",
+    "args": [
+      "-t",
+      "4294967295"
+    ],
+    "stdinHex": "780a79",
+    "stdoutHex": "780a79",
+    "stderrHex": "",
+    "exitStatus": 0
+  }
+]
