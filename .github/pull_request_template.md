@@ -17,6 +17,10 @@ For a proof submission, link the Rocq statement and identify the Wasm artifact.
 Give the replay command, important assumptions, and reference fixture results.
 For a scope submission, give the reference and the proposed acceptance criteria.
 Update SPEC.md and, when needed, Contract.v, milestones.json or fixtures.json.
+For scope and contract maintenance, include the expected outcome, host
+assumptions, and evidence that each advertised case can occur.
+
+Reviewers use the [review guide](https://github.com/bloom-directory/lefttoprove/blob/main/.github/REVIEWING.md).
 
 ## Credit
 

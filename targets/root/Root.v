@@ -479,6 +479,50 @@ Proof.
       try reflexivity; [exact Hexit | exact Hbody].
 Qed.
 
+(* Split a command run at the actual invocation of its linked exit. *)
+Lemma launch_reaches_exit (q mid : host_state * store_record)
+    inst start run ex type_index i j v :
+  lookup_N (s_funcs (snd q)) start =
+    Some (FC_func_native (Tf [] []) inst (Build_module_func type_index [] [BI_call i; BI_call j])) ->
+  lookup_N (inst_funcs inst) i = Some run ->
+  lookup_N (inst_funcs inst) j = Some ex ->
+  (forall f, reduce_trans (at_code q f (invocation run []))
+                          (at_code mid f [v_to_e v])) ->
+  forall caller, reduce_trans (at_code q caller (invocation start []))
+                               (exit_checkpoint mid caller (Build_frame [] inst) ex v).
+Proof.
+  intros Hstart Hi Hj Hrun caller.
+  set (local := Build_frame [] inst).
+  eapply rt_trans with (y := within_wrapper 0 caller (at_code q local (to_e_list [BI_call i; BI_call j]))).
+  - apply rt_step. cbn [within_wrapper].
+    eapply r_invoke_native with (x := type_index) (ts := []) (es := [BI_call i; BI_call j])
+      (ts1 := []) (ts2 := []) (vs := []) (n := 0) (k := 0); try reflexivity; exact Hstart.
+  - change (reduce_trans (within_wrapper 0 caller (at_code q local (to_e_list [BI_call i; BI_call j])))
+                         (within_wrapper 0 caller (at_code mid local (invocation ex [v])))).
+    apply lift_into_wrapper.
+    eapply rt_trans with (y := at_code mid local [v_to_e v; AI_basic (BI_call j)]).
+    + exact (prefix_call q mid local i run [] [] [v] [AI_basic (BI_call j)] Hi (Hrun local)).
+    + apply rt_step, (call_import (fst mid) (snd mid) local [v] j). exact Hj.
+Qed.
+
+Lemma exit_checkpoint_finishes (mid finish : host_state * store_record)
+    caller local ex v final :
+  exit_end final ->
+  reduce_trans (at_code mid local (invocation ex [v])) (at_code finish local final) ->
+  reduce_trans (exit_checkpoint mid caller local ex v) (at_code finish caller final).
+Proof.
+  intros Hend Hrun.
+  eapply rt_trans with (y := within_wrapper 0 caller (at_code finish local final)).
+  { exact (lift_into_wrapper 0 caller _ _ Hrun). }
+  destruct Hend as [-> | ->]; cbn [within_wrapper at_code].
+  - eapply rt_trans with (y := (fst finish, snd finish, caller, [AI_frame 0 local []])).
+    + apply rt_step, r_frame, r_simple, rs_label_const. reflexivity.
+    + apply rt_step, r_simple, rs_local_const; reflexivity.
+  - eapply rt_trans with (y := (fst finish, snd finish, caller, [AI_frame 0 local [AI_trap]])).
+    + apply rt_step, r_frame, r_simple, rs_label_trap.
+    + apply rt_step, r_simple, rs_local_trap.
+Qed.
+
 (* The launcher a command's `_start` uses: `call run; call exit`, with run
    returning the status. Whenever run, called from any frame, returns a
    value, and exit, called with that value from any frame, ends as exit_end
@@ -495,17 +539,28 @@ Lemma launch hs s hs1 s1 hs2 s2 caller inst start run ex type_index i j v final 
   reduce_trans (hs, s, caller, invocation start []) (hs2, s2, caller, final).
 Proof.
   intros Hstart Hi Hj Hrun Hend Hexit.
-  set (f := Build_frame ([] ++ []) inst).
-  assert (Hbody : reduce_trans (hs, s, f, to_e_list [BI_call i; BI_call j]) (hs2, s2, f, final)).
-  { eapply rt_trans with (y := (hs1, s1, f, [v_to_e v; AI_basic (BI_call j)])).
-    - exact (prefix_call (hs, s) (hs1, s1) f i run [] [] [v] [AI_basic (BI_call j)] Hi (Hrun f)).
-    - eapply rt_trans; [| exact (Hexit f)].
-      apply rt_step, (call_import hs1 s1 f [v] j). exact Hj. }
-  destruct Hend as [-> | ->].
-  - exact (invoke_native hs s hs2 s2 caller inst start type_index [] [] [] [] [BI_call i; BI_call j]
-      [] [] f Hstart eq_refl eq_refl eq_refl Hbody).
-  - exact (invoke_native_trap hs s hs2 s2 caller inst start type_index [] [] [] [] [BI_call i; BI_call j]
-      [] f Hstart eq_refl eq_refl Hbody).
+  eapply rt_trans.
+  - exact (launch_reaches_exit (hs, s) (hs1, s1) inst start run ex type_index i j v
+      Hstart Hi Hj Hrun caller).
+  - exact (exit_checkpoint_finishes (hs1, s1) (hs2, s2) caller (Build_frame [] inst)
+      ex v final Hend (Hexit (Build_frame [] inst))).
+Qed.
+
+Lemma completes_at_exit (q mid : host_state * store_record)
+    entry ex v stdout (ready : host_state * store_record -> Prop) output local :
+  ready mid ->
+  stdout (fst mid) = output ->
+  exit_progress stdout ready ex ->
+  (forall caller, reduce_trans (at_code q caller (invocation entry []))
+                               (exit_checkpoint mid caller local ex v)) ->
+  command_completes q mid entry ex v stdout output.
+Proof.
+  intros Hready Hout Hprogress Hreach.
+  destruct (Hprogress mid v Hready) as [finish [final [Hend [Hkeeps Hexit]]]].
+  exists local. intro caller. split; [apply Hreach |].
+  exists (at_code finish caller final). split.
+  - apply exit_checkpoint_finishes; [exact Hend | apply Hexit].
+  - simpl. repeat split; try assumption. now rewrite Hkeeps.
 Qed.
 
 End Execution.

@@ -58,6 +58,22 @@ After a read error, the output is still `uniq_output` of the bytes delivered bef
 
 It requires `uniq.adjacent` and `root.exit`.
 
+## Command completion (uniq.completion)
+
+Under the same byte I/O model and a linked exit operation that can finish
+from every ready state without changing stdout, the command has a complete
+execution from `_start`. The execution reaches the actual `root.exit`
+invocation in a ready state and then ends, either by returning or trapping
+as specified by the modeled exit operation. The output includes the bytes delivered before the final read, including a pending line. The exit status is 0 for EOF and 1 for a read error.
+
+```rocq
+Theorem completion_accepted : UniqContract.completion root_bytes uniq_bytes.
+```
+
+This supersedes the conditional execution guarantee in `uniq.exit`.
+The claim is about the existence of a complete modeled execution. The
+Preview 1 fixtures exercise the process status with the shipped adapter.
+
 ## Checked by fixtures, not by the theorem
 
 - How the Preview 1 adapter's `exit` reaches the process status. Statuses 0 and 1 reach Wasmtime unchanged ([root's fixtures](../root/fixtures.json)).

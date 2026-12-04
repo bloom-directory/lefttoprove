@@ -361,6 +361,29 @@ Definition exit_linkable (root_m uniq_m : module) : Prop :=
     exported root_m root_inst "exit" root_exit /\
     exported uniq_m uniq_inst "_start" entry.
 
+Definition dedup_completes (root_m uniq_m : module) : Prop :=
+  forall (stdin stdout : host_state -> list Byte.byte) read_fails (ready : machine -> Prop)
+         (root_inst uniq_inst : moduleinst)
+         (adapter_read adapter_write root_read root_write root_exit entry : funcaddr),
+    failing_stdio_host stdin stdout read_fails ready adapter_read adapter_write
+      (inst_mems uniq_inst) ->
+    (forall q, ready q ->
+       linked (snd q) root_m root_inst (root_imports adapter_read adapter_write) /\
+       linked (snd q) uniq_m uniq_inst (uniq_exit_imports root_read root_write root_exit)) ->
+    exported root_m root_inst "read_byte" root_read ->
+    exported root_m root_inst "write_byte" root_write ->
+    exported root_m root_inst "exit" root_exit ->
+    exported uniq_m uniq_inst "_start" entry ->
+    RootContract.exit_progress stdout ready root_exit ->
+    forall q,
+      ready q ->
+      Forall (fun line => List.length line < line_bound) (lines (stdin (fst q))) ->
+        exists mid,
+          ready mid /\
+          RootContract.command_completes q mid entry root_exit
+            (word (RootContract.command_status (read_fails (fst q))))
+            stdout (stdout (fst q) ++ uniq_output (stdin (fst q))).
+
 End Execution.
 
 (* The accepted statement. root_bytes and uniq_bytes are the assembled
@@ -391,10 +414,21 @@ Definition exit_status (root_bytes uniq_bytes : list Byte.byte) : Prop :=
       @exit_linkable hfc memory root_m uniq_m /\
       @dedups_with_status hfc memory runtime root_m uniq_m.
 
+Definition completion (root_bytes uniq_bytes : list Byte.byte) : Prop :=
+  exists root_m uniq_m,
+    run_parse_module root_bytes = Some root_m /\
+    run_parse_module uniq_bytes = Some uniq_m /\
+    forall (hfc : host_function_class) (memory : BlockUpdateMemory)
+           (runtime : @host hfc memory),
+      @exit_linkable hfc memory root_m uniq_m /\
+      @dedup_completes hfc memory runtime root_m uniq_m.
+
 (* uniq's headline: the conjunction of its milestones, in the order
    milestones.json lists them. The acceptance check requires this shape, and
    accepts uniq once every milestone's theorem is checked. A scope pull
    request adds a milestone by defining its statement above, adding it here
    and registering it in milestones.json. Proved milestones stay checked. *)
 Definition accepted (root_bytes uniq_bytes : list Byte.byte) : Prop :=
-  adjacent root_bytes uniq_bytes /\ exit_status root_bytes uniq_bytes.
+  adjacent root_bytes uniq_bytes /\
+  exit_status root_bytes uniq_bytes /\
+  completion root_bytes uniq_bytes.

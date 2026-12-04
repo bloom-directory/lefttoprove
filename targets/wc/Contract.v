@@ -307,6 +307,28 @@ Definition exit_linkable (root_m wc_m : module) : Prop :=
     exported root_m root_inst "exit" root_exit /\
     exported wc_m wc_inst "_start" entry.
 
+Definition report_completes (root_m wc_m : module) : Prop :=
+  forall stdin stdout read_fails (ready : machine -> Prop)
+         (root_inst wc_inst : moduleinst)
+         (adapter_read adapter_write root_read root_write root_exit entry : funcaddr),
+    report_host stdin stdout read_fails ready adapter_read adapter_write ->
+    (forall q, ready q ->
+       linked (snd q) root_m root_inst (root_io_imports adapter_read adapter_write) /\
+       linked (snd q) wc_m wc_inst (wc_exit_imports root_read root_write root_exit)) ->
+    exported root_m root_inst "read_byte" root_read ->
+    exported root_m root_inst "write_byte" root_write ->
+    exported root_m root_inst "exit" root_exit ->
+    exported wc_m wc_inst "_start" entry ->
+    RootContract.exit_progress stdout ready root_exit ->
+    forall q,
+      ready q ->
+      List.length (stdin (fst q)) < bound ->
+        exists mid,
+          ready mid /\
+          RootContract.command_completes q mid entry root_exit
+            (i32 (RootContract.command_status (read_fails (fst q))))
+            stdout (stdout (fst q) ++ report (stdin (fst q))).
+
 End Execution.
 
 (* The accepted statement. root_bytes and wc_bytes are the assembled
@@ -337,10 +359,21 @@ Definition exit_status (root_bytes wc_bytes : list Byte.byte) : Prop :=
       @exit_linkable hfc memory root_m wc_m /\
       @reports_with_status hfc memory runtime root_m wc_m.
 
+Definition completion (root_bytes wc_bytes : list Byte.byte) : Prop :=
+  exists root_m wc_m,
+    run_parse_module root_bytes = Some root_m /\
+    run_parse_module wc_bytes = Some wc_m /\
+    forall (hfc : host_function_class) (memory : BlockUpdateMemory)
+           (runtime : @host hfc memory),
+      @exit_linkable hfc memory root_m wc_m /\
+      @report_completes hfc memory runtime root_m wc_m.
+
 (* wc's headline: the conjunction of its milestones, in the order
    milestones.json lists them. The acceptance check requires this shape, and
    accepts wc once every milestone's theorem is checked. A scope pull
    request adds a milestone by defining its statement above, adding it here
    and registering it in milestones.json. Proved milestones stay checked. *)
 Definition accepted (root_bytes wc_bytes : list Byte.byte) : Prop :=
-  count root_bytes wc_bytes /\ exit_status root_bytes wc_bytes.
+  count root_bytes wc_bytes /\
+  exit_status root_bytes wc_bytes /\
+  completion root_bytes wc_bytes.

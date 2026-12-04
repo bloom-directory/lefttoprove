@@ -1132,27 +1132,24 @@ Proof.
 Qed.
 
 (* `_start` runs report and passes its status to the exit import. *)
-Lemma start_runs q start re :
+Lemma start_reaches_exit q start re :
   ready q -> List.length (stdin (fst q)) < bound ->
   lookup_N (inst_funcs wc_inst) 2%N = Some re ->
   lookup_N (inst_funcs wc_inst) 9%N = Some start ->
   exists mid,
-    stdout (fst mid) = stdout (fst q) ++ report (stdin (fst q)) /\
-    forall q' final,
-      RootContract.exit_end final ->
-      (forall f, reduce_trans (fst mid, snd mid, f, invocation re [num (wasm_bool fails)])
-                              (fst q', snd q', f, final)) ->
-      forall f, reduce_trans (fst q, snd q, f, invocation start []) (fst q', snd q', f, final).
+    ready mid /\ stdout (fst mid) = stdout (fst q) ++ report (stdin (fst q)) /\
+    forall caller,
+      reduce_trans (at_code q caller (invocation start []))
+        (RootContract.exit_checkpoint mid caller (Build_frame [] wc_inst) re (num (wasm_bool fails))).
 Proof.
   intros Hready Hlen Hre Hstart.
-  destruct (report_runs q Hready Hlen) as [r [mid [Hr [_ [Hout Hrun]]]]].
+  destruct (report_runs q Hready Hlen) as [r [mid [Hr [Hmid [Hout Hrun]]]]].
   destruct (wc_own (snd q) wc_inst resolve 6 start_code (Tf [] []) (wc_linked q Hready)
               eq_refl eq_refl) as [a [Ha Hfunc]].
   change (N.of_nat (3 + 6)) with 9%N in Ha. rewrite Hstart in Ha. injection Ha as <-.
-  exists mid. split; [exact Hout |].
-  intros q' final Hend Hcall f.
-  exact (Root.launch (fst q) (snd q) (fst mid) (snd mid) (fst q') (snd q') f wc_inst start r re
-           6%N 8%N 2%N (num (wasm_bool fails)) final Hfunc Hr Hre Hrun Hend Hcall).
+  exists mid. split; [exact Hmid |]. split; [exact Hout |].
+  exact (Root.launch_reaches_exit q mid wc_inst start r re 6%N 8%N 2%N (num (wasm_bool fails))
+           Hfunc Hr Hre Hrun).
 Qed.
 
 End Report.
@@ -1290,11 +1287,28 @@ Print Assumptions count_accepted.
 
 (** * wc.exit *)
 
-Theorem exit_status_accepted : WcContract.exit_status root_bytes wc_bytes.
+Lemma wc_reaches_exit {hfc : host_function_class} {memory : BlockUpdateMemory}
+    (runtime : @host hfc memory) :
+  forall stdin stdout read_fails (ready : machine -> Prop)
+         (root_inst wc_inst : moduleinst)
+         (adapter_read adapter_write root_read root_write root_exit entry : funcaddr),
+    report_host stdin stdout read_fails ready adapter_read adapter_write ->
+    (forall q, ready q ->
+       linked (snd q) Root.root_module root_inst (root_io_imports adapter_read adapter_write) /\
+       linked (snd q) wc_module wc_inst (wc_exit_imports root_read root_write root_exit)) ->
+    exported Root.root_module root_inst "read_byte" root_read ->
+    exported Root.root_module root_inst "write_byte" root_write ->
+    exported Root.root_module root_inst "exit" root_exit ->
+    exported wc_module wc_inst "_start" entry ->
+    forall q,
+      ready q ->
+      List.length (stdin (fst q)) < bound ->
+        exists mid, ready mid /\
+          stdout (fst mid) = stdout (fst q) ++ report (stdin (fst q)) /\
+          forall caller,
+            reduce_trans (at_code q caller (invocation entry []))
+              (RootContract.exit_checkpoint mid caller (Build_frame [] wc_inst) root_exit (i32 (RootContract.command_status (read_fails (fst q))))).
 Proof.
-  exists Root.root_module, wc_module.
-  split; [exact Root.root_decodes |]. split; [exact wc_decodes |].
-  intros hfc memory runtime. split; [apply artifacts_exit_linkable |].
   intros stdin stdout read_fails ready root_inst wc_inst adapter_read adapter_write
     root_read root_write root_exit entry [Hreads Hwrites] Hlinked Hroot_r Hroot_w Hroot_e Hstart
     q Hready Hlen.
@@ -1330,13 +1344,45 @@ Proof.
     exact (Root.root_write_forwards (snd q0) root_inst adapter_read adapter_write root_write
       (root_linked_forget _ _ _ (proj1 (Hlinked q0 Hq0))) Hroot_w (fst q0) (fst q1) (snd q1)
       (byte_word b) (I32.repr 0) Hrun g). }
-  destruct (start_runs stdin stdout (read_fails (fst q)) ready' wc_inst
+  destruct (start_reaches_exit stdin stdout (read_fails (fst q)) ready' wc_inst
               (wc_exit_imports root_read root_write root_exit) root_read
               (fun q0 H => proj2 (Hlinked q0 (proj1 H))) Ha0 Hread root_write Ha1 Hwrite
-              q entry root_exit (conj Hready eq_refl) Hlen Ha2 Hentry) as [mid [Hout Hrest]].
+              q entry root_exit (conj Hready eq_refl) Hlen Ha2 Hentry) as [mid [Hmid [Hout Hreach]]].
+  exists mid. split; [exact (proj1 Hmid) |]. split; [exact Hout |].
+  rewrite status_value. exact Hreach.
+Qed.
+
+Theorem exit_status_accepted : WcContract.exit_status root_bytes wc_bytes.
+Proof.
+  exists Root.root_module, wc_module.
+  split; [exact Root.root_decodes |]. split; [exact wc_decodes |].
+  intros hfc memory runtime. split; [apply artifacts_exit_linkable |].
+  intros stdin stdout read_fails ready root_inst wc_inst adapter_read adapter_write
+    root_read root_write root_exit entry Hio Hlinked Hroot_r Hroot_w Hroot_e Hstart
+    q Hready Hlen.
+  destruct (wc_reaches_exit runtime stdin stdout read_fails ready root_inst wc_inst adapter_read adapter_write
+    root_read root_write root_exit entry Hio Hlinked Hroot_r Hroot_w Hroot_e Hstart q Hready Hlen)
+    as [mid [Hmid [Hout Hreach]]].
   exists mid. split; [exact Hout |].
-  intros q' final Hend Hcall f.
-  apply (Hrest q' final Hend). intro g. rewrite <- status_value. exact (Hcall g).
+  intros finish final Hend Hcall caller.
+  eapply rt_trans; [apply Hreach |].
+  exact (Root.exit_checkpoint_finishes mid finish caller (Build_frame [] wc_inst)
+    root_exit (i32 (RootContract.command_status (read_fails (fst q)))) final Hend (Hcall (Build_frame [] wc_inst))).
 Qed.
 
 Print Assumptions exit_status_accepted.
+
+Theorem completion_accepted : WcContract.completion root_bytes wc_bytes.
+Proof.
+  exists Root.root_module, wc_module.
+  split; [exact Root.root_decodes |]. split; [exact wc_decodes |].
+  intros hfc memory runtime. split; [apply artifacts_exit_linkable |].
+  intros stdin stdout read_fails ready root_inst wc_inst adapter_read adapter_write
+    root_read root_write root_exit entry Hio Hlinked Hroot_r Hroot_w Hroot_e Hstart Hprogress
+    q Hready Hlen.
+  destruct (wc_reaches_exit runtime stdin stdout read_fails ready root_inst wc_inst adapter_read adapter_write
+    root_read root_write root_exit entry Hio Hlinked Hroot_r Hroot_w Hroot_e Hstart q Hready Hlen)
+    as [mid [Hmid [Hout Hreach]]].
+  exists mid. split; [exact Hmid |].
+  eapply Root.completes_at_exit; eassumption.
+Qed.
