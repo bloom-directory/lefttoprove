@@ -73,9 +73,9 @@ def validate_maintenance(pull, target, changes):
     # compiles root's shared proofs, so any change under targets/root counts.
     if not any(
         path.startswith(".github/")
-        or path == "ltp"
+        or path in {"ltp", "run", "verify"}
         or path.startswith("targets/root/")
-        or (path.startswith("targets/") and Path(path).name in {"Contract.v", "milestones.json", "verify.sh"})
+        or (path.startswith("targets/") and Path(path).name in {"Contract.v", "milestones.json"})
         for path in changes
     ):
         sys.exit("Maintenance must touch a path covered by Recheck proofs.")
@@ -136,8 +136,6 @@ def main():
     if kind == "scope":
         validate_scope(folder, changes)
     else:
-        if not (folder / "verify.sh").is_file():
-            sys.exit(f"Missing {folder}/verify.sh.")
         if not any(folder.rglob("*.v")) or not any(
             path.suffix in {".wat", ".wasm"} for path in folder.rglob("*") if path.is_file()
         ):

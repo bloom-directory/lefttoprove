@@ -118,6 +118,11 @@ class MaintenanceTests(unittest.TestCase):
     def test_shared_root_proofs_trigger_full_recheck(self):
         validate_maintenance(self.pull, "repository", ["targets/root/Root.v", "targets/cat/Cat.v"])
 
+    def test_root_commands_trigger_full_recheck(self):
+        for filename in ("run", "verify"):
+            with self.subTest(filename=filename):
+                validate_maintenance(self.pull, "repository", [filename])
+
 
 if __name__ == "__main__":
     unittest.main()

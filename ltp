@@ -25,7 +25,7 @@ Usage: ./ltp <command> [options]
                                Open a draft pull request that claims the
                                target, or one milestone of it such as
                                root.preopens (Contribution: proof, or scope).
-  check [target] [--native]    Replay targets/<target>/verify.sh exactly as
+  check [target] [--native]    Replay ./verify <target> exactly as
                                CI does, from the working tree. --native uses
                                $WASMCERT and the local opam switch instead
                                of the checker image.
@@ -406,35 +406,37 @@ cmd_check() {
     need git
     need python3
     [ -n "$target" ] || target=$(infer_target)
-    [ -f "$root/targets/$target/verify.sh" ] || die "targets/$target/verify.sh does not exist"
+    "$root/verify" --list | grep -Fxq -- "$target" || die "no registered proof target: $target"
     if [ "$native" = 1 ]; then
         : "${WASMCERT:?Set WASMCERT to the built WasmCert-Rocq checkout (see targets/root/README.md)}"
+        WASMCERT=$(CDPATH= cd -- "$WASMCERT" && pwd)
+        export WASMCERT
         need wasm-tools
         v=$(wasm-tools --version | cut -d' ' -f2)
         [ "$v" = "$WASM_TOOLS_PIN" ] || note "warning: wasm-tools $v, CI pins $WASM_TOOLS_PIN; artifact bytes may differ"
         work=$(mktemp -d)
         trap 'rm -rf "$work"' EXIT
         tree_tar | (cd "$work" && tar -xf -)
-        note "replaying targets/$target/verify.sh natively in a clean copy of the working tree"
+        note "replaying ./verify $target natively in a clean copy of the working tree"
         cd "$work"
         if [ -n "${LTP_OPAM_SWITCH:-}" ]; then
-            opam exec --switch="$LTP_OPAM_SWITCH" -- sh "targets/$target/verify.sh"
-        elif [ -n "${OPAM_SWITCH_PREFIX:-}" ]; then
-            sh "targets/$target/verify.sh"
+            opam exec --switch="$LTP_OPAM_SWITCH" -- ./verify "$target"
+        elif [ -n "${OPAM_SWITCH_PREFIX:-}" ] || command -v rocq >/dev/null 2>&1; then
+            ./verify "$target"
         else
             need opam
-            opam exec -- sh "targets/$target/verify.sh"
+            opam exec -- ./verify "$target"
         fi
         return
     fi
     need docker
     image=$(ensure_image)
-    note "replaying targets/$target/verify.sh in $image (no network)"
+    note "replaying ./verify $target in $image (no network)"
     # The docker run line matches .github/workflows/verify.yml.
     tree_tar | docker run --rm -i --platform linux/amd64 --network none --cap-drop ALL \
         --security-opt no-new-privileges "$image" \
-        sh -ec 'work=$(mktemp -d); tar -xf - -C "$work"; cd "$work"; exec opam exec -- sh "$1"' \
-        sh "targets/$target/verify.sh"
+        sh -ec 'work=$(mktemp -d); tar -xf - -C "$work"; cd "$work"; exec opam exec -- ./verify "$1"' \
+        sh "$target"
 }
 
 # How gh names the pull request head for a branch that `submit` pushes to

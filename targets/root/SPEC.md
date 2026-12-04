@@ -123,7 +123,7 @@ The [file fixtures](fixtures.json), marked `root.preopens`, record what a small 
 
 For byte I/O, root has no fixtures of its own. The Preview 1 adapter in [wasi-p1.wat](wasi-p1.wat) is exercised by [cat's](../cat/README.md) Wasmtime checks, which cover binary input, EOF and injected read and write errors. Its argument functions are exercised by the fixtures of commands that take arguments.
 
-Replay with `targets/root/verify.sh`, as described in the [README](README.md#replay-the-proof).
+Replay with `./verify root`, as described in the [README](README.md#replay-the-proof).
 
 ## Boundaries
 
