@@ -5,7 +5,7 @@ here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 : "${WASMCERT:?Set WASMCERT to the built WasmCert-Rocq checkout}"
 wasmcert=$(CDPATH= cd -- "$WASMCERT" && pwd)
 theories="$wasmcert/_build/default/theories"
-expected=58a3d3f8b7af4dc8aa9351f254a9e672643b21f8
+expected=ca398b783ee58063d967891c0e149f6bd51d00ed
 if [ "$(git -C "$wasmcert" rev-parse HEAD)" != "$expected" ]; then
     printf 'Expected WasmCert-Rocq revision %s\n' "$expected" >&2
     exit 1
