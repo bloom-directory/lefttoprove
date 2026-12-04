@@ -1,0 +1,68 @@
+[
+  {
+    "name": "no operands writes just a newline",
+    "args": [],
+    "stdoutHex": "0a",
+    "exitStatus": 0
+  },
+  {
+    "name": "one operand",
+    "args": ["hello"],
+    "stdoutHex": "68656c6c6f0a",
+    "exitStatus": 0
+  },
+  {
+    "name": "two operands separated by one space",
+    "args": ["hello", "world"],
+    "stdoutHex": "68656c6c6f20776f726c640a",
+    "exitStatus": 0
+  },
+  {
+    "name": "three operands keep every space between them",
+    "args": ["a", "b", "c"],
+    "stdoutHex": "61206220630a",
+    "exitStatus": 0
+  },
+  {
+    "name": "an empty operand is kept",
+    "args": [""],
+    "stdoutHex": "0a",
+    "exitStatus": 0
+  },
+  {
+    "name": "two empty operands join to one space",
+    "args": ["", ""],
+    "stdoutHex": "200a",
+    "exitStatus": 0
+  },
+  {
+    "name": "an empty operand between two others",
+    "args": ["a", "", "b"],
+    "stdoutHex": "612020620a",
+    "exitStatus": 0
+  },
+  {
+    "name": "a space inside an operand is not a separator",
+    "args": ["a b", "c"],
+    "stdoutHex": "61206220630a",
+    "exitStatus": 0
+  },
+  {
+    "name": "a trailing space inside an operand is kept",
+    "args": ["a ", "b"],
+    "stdoutHex": "612020620a",
+    "exitStatus": 0
+  },
+  {
+    "name": "non-ascii bytes are written unchanged",
+    "args": ["café"],
+    "stdoutHex": "636166c3a90a",
+    "exitStatus": 0
+  },
+  {
+    "name": "a tab inside an operand is kept",
+    "args": ["a\tb"],
+    "stdoutHex": "6109620a",
+    "exitStatus": 0
+  }
+]
