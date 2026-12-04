@@ -47,6 +47,20 @@ It says:
 
 Together with `root.exit`, which proves that root's `exit` passes the status to the host adapter unchanged, this covers the run from cat's entry point to the status the host receives. It requires `cat.copy` and `root.exit`. The proof can follow the `copy` proof's traces: `_start` is `call copy; call exit`.
 
+## Third milestone: copy an open file to stdout (cat.file-copy)
+
+Define `copy_file(handle: i32) -> i32`, building on `cat.copy` and `root.preopens`. The caller supplies an already-open readable handle and is responsible for opening and closing it. Copy from its current cursor through `root.read_file(handle)` and send each byte to `root.write_byte`. Return 0 at EOF under the successful-I/O host model.
+
+The accepted theorem for this milestone is:
+
+```coq
+Theorem file_copy_accepted : CatContract.file_copy root_bytes cat_bytes.
+```
+
+The statement decodes both artifacts and requires the `copy_file` export to link to root's `read_file` and `write_byte` exports. For every finite successful trace with that handle, the theorem relates calling `copy_file` from any frame to the states of the trace. The file cursor reaches EOF and stdout gains exactly the remaining bytes, in order. An empty remainder leaves stdout unchanged. For a remainder `00 ff 0a`, stdout gains `00 ff 0a`, including the NUL and trailing LF. A call starting at an interior cursor copies only the suffix.
+
+This milestone covers the file-copy operation before command-line dispatch is added. Opening and closing, paths and permissions, multiple operands, read and write failures, and process exit status for file operands remain future work. Existing stdin and `_start` milestones retain their current statements.
+
 ## Checked by fixtures, not by the theorem
 
 - How the Preview 1 adapter's `exit` reaches the process status. Statuses 0 and 1 reach Wasmtime unchanged ([root's fixtures](../root/fixtures.json)).

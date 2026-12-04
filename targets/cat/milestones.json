@@ -15,6 +15,14 @@
       "statement": "exit_status",
       "theorem": "exit_status_accepted",
       "requires": ["cat.copy", "root.exit"]
+    },
+    {
+      "id": "cat.file-copy",
+      "title": "Copy from an open file handle",
+      "summary": "The copy_file export copies bytes from a caller-owned file handle to stdout through root and returns 0 after EOF.",
+      "statement": "file_copy",
+      "theorem": "file_copy_accepted",
+      "requires": ["cat.copy", "root.preopens"]
     }
   ]
 }

@@ -291,10 +291,81 @@ Definition exit_status (root_bytes cat_bytes : list Byte.byte) : Prop :=
       @cat_exit_linkable hfc memory root_m cat_m /\
       @exits_with_status hfc memory runtime root_m cat_m.
 
+Definition file_copy_imports (read_file write_byte : funcaddr)
+    (module_name import_name : name) (address : funcaddr) : Prop :=
+  module_name = byte_name "root" ->
+  (import_name = byte_name "read_file" -> address = read_file) /\
+  (import_name = byte_name "write_byte" -> address = write_byte).
+
+Section FileCopy.
+Context {hfc : host_function_class} {memory : BlockUpdateMemory}
+        {runtime : @host hfc memory}.
+
+Definition file_copy_linkable (root_m cat_m : module) : Prop :=
+  exists (s : store_record) root_inst cat_inst read_file write_byte entry,
+    linked s root_m root_inst (fun _ _ _ => True) /\
+    linked s cat_m cat_inst (file_copy_imports read_file write_byte) /\
+    exported root_m root_inst "read_file" read_file /\
+    exported root_m root_inst "write_byte" write_byte /\
+    exported cat_m cat_inst "copy_file" entry.
+
+(* Calls into root have the behavior of the linked adapter. The caller owns
+   the handle. EOF and byte values use root's existing i32 encodings. *)
+Definition file_copy_call (entry : funcaddr) (args : list value) (result : value)
+    (before after : machine) : Prop :=
+  forall caller,
+    reduce_trans (fst before, snd before, caller, invocation entry args)
+                 (fst after, snd after, caller, [v_to_e result]).
+
+Inductive file_copy_trace (ready : machine -> Prop)
+    (remaining stdout : host_state -> list Byte.byte)
+    (read_file write_byte : funcaddr) (handle : value)
+    : machine -> machine -> Prop :=
+| file_copy_eof q q' :
+    ready q ->
+    file_copy_call read_file [handle] (i32 (-1)) q q' ->
+    remaining (fst q) = [] -> remaining (fst q') = [] ->
+    stdout (fst q') = stdout (fst q) ->
+    file_copy_trace ready remaining stdout read_file write_byte handle q q'
+| file_copy_byte q mid next q' b :
+    ready q -> ready mid ->
+    file_copy_call read_file [handle] (byte_value b) q mid ->
+    remaining (fst q) = b :: remaining (fst mid) ->
+    stdout (fst mid) = stdout (fst q) ->
+    file_copy_call write_byte [byte_value b] (i32 0) mid next ->
+    remaining (fst next) = remaining (fst mid) ->
+    stdout (fst next) = stdout (fst mid) ++ [b] ->
+    file_copy_trace ready remaining stdout read_file write_byte handle next q' ->
+    file_copy_trace ready remaining stdout read_file write_byte handle q q'.
+
+Definition copies_open_file (root_m cat_m : module) : Prop :=
+  forall remaining stdout root_inst cat_inst read_file write_byte entry handle q q',
+    exported root_m root_inst "read_file" read_file ->
+    exported root_m root_inst "write_byte" write_byte ->
+    exported cat_m cat_inst "copy_file" entry ->
+    file_copy_trace (fun state =>
+      linked (snd state) root_m root_inst (fun _ _ _ => True) /\
+      linked (snd state) cat_m cat_inst (file_copy_imports read_file write_byte))
+      remaining stdout read_file write_byte (word handle) q q' ->
+    file_copy_call entry [word handle] (i32 0) q q' /\
+    remaining (fst q') = [] /\
+    stdout (fst q') = stdout (fst q) ++ remaining (fst q).
+
+End FileCopy.
+
+Definition file_copy (root_bytes cat_bytes : list Byte.byte) : Prop :=
+  exists root_m cat_m,
+    run_parse_module root_bytes = Some root_m /\
+    run_parse_module cat_bytes = Some cat_m /\
+    forall (hfc : host_function_class) (memory : BlockUpdateMemory)
+           (runtime : @host hfc memory),
+      @file_copy_linkable hfc memory root_m cat_m /\
+      @copies_open_file hfc memory runtime root_m cat_m.
+
 (* cat's headline: the conjunction of its milestones, in the order
    milestones.json lists them. The acceptance check requires this shape, and
    accepts cat once every milestone's theorem is checked. A scope pull
    request adds a milestone by defining its statement above, adding it here
    and registering it in milestones.json. Proved milestones stay checked. *)
 Definition accepted (root_bytes cat_bytes : list Byte.byte) : Prop :=
-  copy root_bytes cat_bytes /\ exit_status root_bytes cat_bytes.
+  copy root_bytes cat_bytes /\ exit_status root_bytes cat_bytes /\ file_copy root_bytes cat_bytes.
