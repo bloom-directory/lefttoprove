@@ -50,13 +50,31 @@ On a read error GNU wc 9.1 reports the counts of the bytes read before it, then 
 
 It requires `wc.count` and `root.exit`. With `root.exit`, this covers the run from wc's entry point to the status the host adapter receives.
 
+## Third milestone: report through write failures (wc.write)
+
+wc.exit's host never fails a write. wc.write lets stdout run out of room partway through the report, as writing to `/dev/full` or a full disk does, and pins what wc does next. The milestone is proved when this theorem replays, with exactly this type:
+
+```coq
+Theorem write_status_accepted : WcContract.write_status root_bytes wc_bytes.
+```
+
+It says:
+
+- **Interface and linking.** As for wc.exit: `_start` is exported, and wc's `root.read_byte`, `root.write_byte` and `root.exit` are bound to root's exports (`exit_linkable`, `wc_exit_imports`).
+- **Host** (`write_host`). As `report_host`, with one more view: `room`, the number of bytes stdout can still take. A write with room left succeeds, appends its byte and uses up one byte of room. A write with no room left returns 1 and leaves stdout as it is. Reads behave as in wc.exit, including the read error at the end of stdin when `read_fails` holds. With room for the whole report, this is wc.exit's host.
+- **Result** (`reports_through_write_errors`). From any ready state whose stdin is shorter than 2^32 bytes, `_start` writes `firstn room (report stdin)`, as much of the report as fits. It then calls root's `exit` once with `RootContract.command_status (read_fails || write_fails)`, where `write_fails` says the report is longer than `room`. That's 1 after a read or a write failure, and 0 otherwise.
+- **Ending.** Whatever that exit call does, returning with no values or trapping, `_start` ends the same way, between the same states. After a write failure it may instead trap in that final state. A command that runs `unreachable` once exit returns does this, and so does the current `wc.wat`. Under WASI Preview 1, `proc_exit` unwinds the guest, so both end the run with the status.
+
+GNU wc 9.7 with stdout on `/dev/full` prints `wc: write error` on stderr and exits with 1. The statement pins the output to the bytes that fit, `firstn room`, because root writes one byte per call and a host can take some of them before it fails. The [write-error fixture](fixtures.json) checks the exit status against GNU wc with stdout on `/dev/full`.
+
+It requires `wc.exit`. With `root.exit`, it extends wc.exit's boundary, from wc's entry point to the status the host adapter receives, to hosts whose stdout fills up.
+
 ## Checked by fixtures, not by the theorem
 
-- Write errors. When `root.write_byte` reports a failure, wc calls `root.exit` with 1, as GNU wc exits with 1. The theorem's host never fails a write.
 - The Preview 1 adapter in `targets/root/wasi-p1.wat`.
 
 The rendered output must match the pinned GNU reference on the [fixtures](https://lefttoprove.com/bundles/wc.json). The theorem also fixes the rendering, and the [read-error fixture](fixtures.json) checks the report and exit status 1 against GNU wc.
 
 ## Boundaries
 
-`wc.count` proves that a returning execution exists with the right counts, under a host that always answers reads. `wc.exit` adds a read error at the end of the delivered bytes. Neither proves that every execution ends this way, or covers write failures or a host that answers outside the model. These are open for later milestones.
+`wc.count` proves that a returning execution exists with the right counts, under a host that always answers reads. `wc.exit` adds a read error at the end of the delivered bytes, and `wc.write` a stdout that fills up partway through the report. None of them proves that every execution ends this way, or covers a host that answers outside the model, such as one whose writes fail and then succeed again. These are open for later milestones.
