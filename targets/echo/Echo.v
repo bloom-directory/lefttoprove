@@ -1151,22 +1151,22 @@ Qed.
 (* The bytes echo writes for a suffix of the operand list, given that a
    separator precedes it. The separator is written BEFORE the first operand
    of the suffix except when the suffix is the whole list. *)
-Fixpoint echo_bytes (sep : bool) (ops : list (list Byte.byte)) : list Byte.byte :=
+Fixpoint echo_written (sep : bool) (ops : list (list Byte.byte)) : list Byte.byte :=
   match ops with
   | [] => []
-  | o :: r => (if sep then [] else [Byte.x20]) ++ o ++ echo_bytes false r
+  | o :: r => (if sep then [] else [Byte.x20]) ++ o ++ echo_written false r
   end.
 
 
 (* One operand and the rest, in the shape the byte equation uses. *)
 Lemma echo_bytes_cons (sep : bool) (o : list Byte.byte) (r : list (list Byte.byte)) :
-  echo_bytes sep (o :: r) = (if sep then [] else [Byte.x20]) ++ o ++ echo_bytes false r.
+  echo_written sep (o :: r) = (if sep then [] else [Byte.x20]) ++ o ++ echo_written false r.
 Proof. reflexivity. Qed.
 
-(* echo_bytes agrees with the contract's join_operands, up to the separator
+(* echo_written agrees with the contract's join_operands, up to the separator
    that precedes the suffix. *)
 Lemma echo_bytes_sep (ops : list (list Byte.byte)) :
-  echo_bytes false ops = (match ops with [] => [] | _ => Byte.x20 :: join_operands ops end).
+  echo_written false ops = (match ops with [] => [] | _ => Byte.x20 :: join_operands ops end).
 Proof.
   induction ops as [| o r IH]; simpl.
   - reflexivity.
@@ -1174,7 +1174,7 @@ Proof.
 Qed.
 
 Lemma echo_bytes_join (ops : list (list Byte.byte)) :
-  echo_bytes true ops = join_operands ops.
+  echo_written true ops = join_operands ops.
 Proof.
   induction ops as [| o r IH]; simpl.
   - reflexivity.
@@ -1673,7 +1673,7 @@ Lemma echo_loop_run (stdout : host_state -> list Byte.byte)
     write_model stdout ready ->
     exists q',
       ready q' /\
-      stdout (fst q') = stdout (fst q) ++ echo_bytes (Nat.eqb n 0) ops /\
+      stdout (fst q') = stdout (fst q) ++ echo_written (Nat.eqb n 0) ops /\
       reduce_trans
         (at_code q (Build_frame [num (cnt (List.length operands)); num (cnt n)] echo_inst)
                    (in_echo (run_code [] echo_inner)))
@@ -1945,4 +1945,371 @@ Proof.
              (echo_good_of_linked ready Hlinked) Hmodel).
 Qed.
 
+
+
+(* --- the block/loop entry --- *)
+
+Definition lh_push (vs : list value) (es : list administrative_instruction) {k}
+    (h : lholed k) : lholed k :=
+  match h in lholed k return lholed k with
+  | LH_base vs' es' => LH_base (vs ++ vs') (es' ++ es)
+  | LH_rec _ vs' n es0 h' es' => LH_rec (vs ++ vs') n es0 h' (es' ++ es)
+  end.
+
+(* The context `outer` with `inner` in its hole. *)
+Fixpoint lh_compose {k1} (outer : lholed k1) {k2} (inner : lholed k2) {struct outer}
+  : lholed (k1 + k2) :=
+  match outer in lholed k1 return lholed (k1 + k2) with
+  | LH_base vs es => lh_push vs es inner
+  | LH_rec _ vs n es h es' => LH_rec vs n es (lh_compose h inner) es'
+  end.
+
+Lemma lfill_compose {k1} (outer : lholed k1) {k2} (inner : lholed k2) es :
+  lfill (lh_compose outer inner) es = lfill outer (lfill inner es).
+Proof.
+  induction outer as [vs es' | k vs n es0 h IH es'].
+  - destruct inner as [vs' es'' | k' vs' n' es0' h' es''];
+      cbn [lh_compose lh_push lfill]; rewrite v_to_e_list_app, <- !List.app_assoc;
+      reflexivity.
+  - cbn [lh_compose lfill]. rewrite IH. reflexivity.
+Qed.
+
+Lemma lfill_one vs m es body rest :
+  lfill (LH_rec vs m es (LH_base [] []) rest) body = v_to_e_list vs ++ AI_label m es body :: rest.
+Proof. cbn. now rewrite List.app_nil_r. Qed.
+
+
+Lemma run_code_split vs stack i rest :
+  run_code (rev vs ++ stack) (i :: rest)
+  = v_to_e_list (rev stack) ++ (v_to_e_list vs ++ [AI_basic i]) ++ to_e_list rest.
+Proof.
+  unfold run_code. rewrite rev_app_distr, rev_involutive, v_to_e_list_app.
+  cbn [to_e_list List.map]. rewrite <- !List.app_assoc. reflexivity.
+Qed.
+
+Lemma run_code_values vs stack rest :
+  run_code (rev vs ++ stack) rest = v_to_e_list (rev stack) ++ v_to_e_list vs ++ to_e_list rest.
+Proof.
+  unfold run_code. rewrite rev_app_distr, rev_involutive, v_to_e_list_app, List.app_assoc.
+  reflexivity.
+Qed.
+
+(* The block's hole: the code after the block is the continuation. *)
+Definition echo_block_hole stack m rest : lholed 1 :=
+  LH_rec (rev stack) m [] (LH_base [] []) (to_e_list rest).
+
+(* The loop's hole: the body, and the back edge as the continuation. *)
+Definition echo_loop_hole' stack tb body rest : lholed 1 :=
+  LH_rec (rev stack) 0 [AI_basic (BI_loop tb body)] (LH_base [] []) (to_e_list rest).
+
+(* Stepping into a block puts a label around the block's body. *)
+Lemma echo_block_rule {k} (h : lholed k) q f stack tb ts es rest :
+  expand (f_inst f) tb = Some (Tf [] ts) ->
+  reduce_trans (at_code q f (lfill h (run_code stack (BI_block tb es :: rest))))
+    (at_code q f (lfill (lh_compose h (echo_block_hole stack (List.length ts) rest))
+                    (run_code [] es))).
+Proof.
+  intro Htb. rewrite lfill_compose. apply lift_hole.
+  unfold echo_block_hole. rewrite lfill_one.
+  change stack with (rev [] ++ stack) at 1. rewrite run_code_split.
+  apply one_step. eapply r_label with (lh := LH_base (rev stack) (to_e_list rest)).
+  1: eapply r_block with (vs := []); [exact Htb | ..].
+  all: reflexivity.
+Qed.
+
+(* Stepping into a loop puts a label around the loop's body. *)
+Lemma echo_loop_rule {k} (h : lholed k) q f stack tb body rest :
+  expand (f_inst f) tb = Some (Tf [] []) ->
+  reduce_trans (at_code q f (lfill h (run_code stack (BI_loop tb body :: rest))))
+    (at_code q f (lfill (lh_compose h (echo_loop_hole' stack tb body rest))
+                    (run_code [] body))).
+Proof.
+  intro Htb. rewrite lfill_compose. apply lift_hole.
+  unfold echo_loop_hole'. rewrite lfill_one.
+  change stack with (rev [] ++ stack) at 1. rewrite run_code_split.
+  apply one_step. eapply r_label with (lh := LH_base (rev stack) (to_e_list rest)).
+  1: eapply r_loop with (vs := []) (tb := tb) (t1s := []) (t2s := []); [exact Htb | ..].
+  all: reflexivity.
+Qed.
+
+(* --- entering the block that holds the loop --- *)
+
+(* The block holds one instruction, the loop. Stepping into the block and
+   then into the loop gives the two nested labels that the loop's hole
+   describes: the block's label, then the loop's, with the code after the
+   block as the continuation. *)
+Lemma echo_enter_block q f :
+  reduce_trans
+    (at_code q f (run_code [] (BI_block empty_block [echo_loop] :: echo_tail)))
+    (at_code q f (in_echo (run_code [] echo_inner))).
+Proof.
+  (* Step into the block, then into the loop. Each step wraps the code that
+     follows in a label, so the two labels together are the loop's hole. *)
+  eapply rt_trans with
+    (y := at_code q f (lfill (lh_compose (LH_base [] [])
+                                        (echo_block_hole [] 0 echo_tail))
+                            (run_code [] [echo_loop]))).
+  { (* into the block *)
+    apply (echo_block_rule (LH_base [] []) q f [] empty_block []
+             [echo_loop] echo_tail).
+    reflexivity. }
+  { (* into the loop *)
+    change (reduce_trans
+      (at_code q f (lfill (lh_compose (LH_base [] [])
+                                      (echo_block_hole [] 0 echo_tail))
+                      (run_code [] [echo_loop])))
+      (at_code q f (in_echo (run_code [] echo_inner)))).
+    cbn [lh_compose lh_push].
+    exact (echo_loop_rule (echo_block_hole [] 0 echo_tail)
+             q f [] empty_block echo_inner nil eq_refl). }
+Qed.
+
+
+Lemma echo_runs (stdout : host_state -> list Byte.byte)
+    (operands : list (list Byte.byte)) (ready : machine -> Prop)
+    (Hlink : forall q, ready q -> echo_good q) :
+  forall q,
+    ready q ->
+    addressable operands ->
+    byte_model stdout operands ready ->
+    write_model stdout ready ->
+    (exists q1, ready q1 /\ count_event stdout operands q q1) ->
+    exists q2,
+      ready q2 /\
+      stdout (fst q2) = stdout (fst q) ++ echo_written true operands ++ [Byte.x0a] /\
+      reduce_trans
+        (at_code q (Build_frame [num I32.zero; num I32.zero] echo_inst)
+                   (run_code [] (BI_call 0%N ::
+                     (BI_local_set 0%N :: BI_block empty_block [echo_loop] ::
+                      (literal 10) :: BI_call 2%N :: BI_drop :: nil))))
+        (at_code q2 (Build_frame [num (cnt (List.length operands));
+                                 num (cnt (List.length operands))] echo_inst) []).
+
+
+
+Proof.
+  intros q Hready Haddr Hbytes Hwrites Hcount.
+  (* the count event: the host answers the argument-count call *)
+  destruct Hcount as [q1 [Hready1 Hcount]].
+  unfold count_event in Hcount.
+  destruct Hcount as [Hgood Hccall].
+  (* the count is the length of the operand list *)
+  assert (Hcnt : num (I32.repr (arg_count_result operands))
+                 = num (cnt (List.length operands))).
+  { unfold arg_count_result. unfold cnt. reflexivity. }
+  (* the count call, in the frame echo starts in *)
+  assert (Hredcount : reduce_trans
+            (at_code q (Build_frame [num I32.zero; num I32.zero] echo_inst)
+                       (run_code [] (BI_call 0%N ::
+                           (BI_local_set 0%N ::
+                            BI_block empty_block [echo_loop] ::
+                            (literal 10) :: BI_call 2%N :: BI_drop :: nil))))
+            (at_code q1 (Build_frame [num I32.zero; num I32.zero] echo_inst)
+                       (run_code (num (I32.repr (arg_count_result operands)) :: nil)
+                           (BI_local_set 0%N ::
+                            BI_block empty_block [echo_loop] ::
+                            (literal 10) :: BI_call 2%N :: BI_drop :: nil)))).
+  { apply (call_root_count_run stdout operands q q1
+             (Build_frame [num I32.zero; num I32.zero] echo_inst)
+             (BI_local_set 0%N ::
+              BI_block empty_block [echo_loop] ::
+              (literal 10) :: BI_call 2%N :: BI_drop :: nil)
+             (eq_refl : f_inst (Build_frame [num I32.zero; num I32.zero] echo_inst) = echo_inst)
+             (conj Hgood Hccall)). }
+  (* the loop, from the index 0 to the end of the operand list *)
+  assert (Hloop : exists q2,
+            ready q2 /\
+            stdout (fst q2) = stdout (fst q1) ++ echo_written true operands /\
+            reduce_trans
+              (at_code q1 (Build_frame [num (cnt (List.length operands)); num (cnt 0)] echo_inst)
+                         (in_echo (run_code [] echo_inner)))
+              (at_code q2 (Build_frame [num (cnt (List.length operands));
+                                       num (cnt (List.length operands))] echo_inst)
+                         (to_e_list echo_tail))).
+  { destruct (echo_loop_run stdout operands ready Hlink operands 0 q1) as [q2 [Hr [Ho Hred]]].
+    - simpl. lia.
+    - reflexivity.
+    - exact Hready1.
+    - exact Haddr.
+    - exact Hbytes.
+    - exact Hwrites.
+    exists q2. split; [exact Hr|]. split.
+    { rewrite Nat.eqb_refl in Ho. exact Ho. }
+    exact Hred. }
+  (* the LF, after the loop *)
+  destruct Hloop as [q2 [Hready2 [Ho Hredloop]]].
+  destruct (Hwrites q2 Byte.x0a Hready2) as [q3 [Hready3 Hwrite]].
+  assert (Hwrite' : write_event stdout q2 Byte.x0a q3) by exact Hwrite.
+  unfold write_event in Hwrite'.
+  destruct Hwrite' as [Hgood3 Hwcall].
+  unfold write_call in Hwcall.
+  destruct Hwcall as [Hwred Hwstdout].
+  exists q3. split; [exact Hready3|]. split.
+  { (* the count call leaves stdout alone *)
+    assert (Hq1 : stdout (fst q1) = stdout (fst q)).
+    { unfold count_call in Hccall. destruct Hccall as [_ Hq1]. exact Hq1. }
+    rewrite <- Hq1.
+    rewrite Hwstdout. rewrite Ho.
+    rewrite List.app_assoc. reflexivity. }
+  (* the reduction: the count, the local_set, the block, the loop, the LF *)
+  (* the count call *)
+  assert (Hredcount' : reduce_trans
+            (at_code q (Build_frame [num I32.zero; num I32.zero] echo_inst)
+                       (run_code [] (BI_call 0%N ::
+                         (BI_local_set 0%N :: BI_block empty_block [echo_loop] ::
+                          (literal 10) :: BI_call 2%N :: BI_drop :: nil))))
+            (at_code q1 (Build_frame [num I32.zero; num I32.zero] echo_inst)
+                       (run_code (num (I32.repr (arg_count_result operands)) :: nil)
+                          (BI_local_set 0%N :: BI_block empty_block [echo_loop] ::
+                           (literal 10) :: BI_call 2%N :: BI_drop :: nil)))).
+  { change (reduce_trans
+      (at_code q (Build_frame [num I32.zero; num I32.zero] echo_inst)
+                 (run_code [] (BI_call 0%N :: (BI_local_set 0%N :: BI_block empty_block [echo_loop] :: (literal 10) :: BI_call 2%N :: BI_drop :: nil))))
+      (at_code q1 (Build_frame [num I32.zero; num I32.zero] echo_inst)
+                 (run_code (num (I32.repr (arg_count_result operands)) :: nil)
+                    (BI_local_set 0%N :: BI_block empty_block [echo_loop] :: (literal 10) :: BI_call 2%N :: BI_drop :: nil)))) in Hredcount.
+    exact Hredcount. }
+  (* the local_set puts the count in local 0 *)
+  eapply rt_trans with
+    (y := at_code q1 (Build_frame [num (cnt (List.length operands)); num I32.zero] echo_inst)
+                   (run_code [] (BI_block empty_block [echo_loop] ::
+                                 (literal 10) :: BI_call 2%N :: BI_drop :: nil))).
+  { eapply rt_trans with
+      (y := at_code q1 (Build_frame [num I32.zero; num I32.zero] echo_inst)
+                     (run_code (num (I32.repr (arg_count_result operands)) :: nil)
+                        (BI_local_set 0%N :: BI_block empty_block [echo_loop] ::
+                         (literal 10) :: BI_call 2%N :: BI_drop :: nil))).
+    { exact Hredcount'. }
+    { apply set_rule with (j := 0%N)
+          (locs := [num (cnt (List.length operands)); num I32.zero]).
+      - simpl. lia.
+      - reflexivity. } }
+  { (* into the block, then the loop, then the LF *)
+    eapply rt_trans with
+      (y := at_code q1 (Build_frame [num (cnt (List.length operands)); num I32.zero] echo_inst)
+                     (in_echo (run_code [] echo_inner))).
+    { apply echo_enter_block. }
+    { eapply rt_trans with
+        (y := at_code q2 (Build_frame [num (cnt (List.length operands));
+                                       num (cnt (List.length operands))] echo_inst)
+                       (to_e_list echo_tail)).
+      { exact Hredloop. }
+      { (* the LF write *)
+        eapply rt_trans with
+          (y := at_code q2 (Build_frame [num (cnt (List.length operands));
+                                         num (cnt (List.length operands))] echo_inst)
+                         (run_code (num (I32.repr 10) :: nil)
+                            (BI_call 2%N :: BI_drop :: nil))).
+        { apply (const_rule q2
+                   (Build_frame [num (cnt (List.length operands));
+                                 num (cnt (List.length operands))] echo_inst)
+                   [] (VAL_int32 (I32.repr 10)) (BI_call 2%N :: BI_drop :: nil)). }
+        { apply (write_lf_run stdout ready q2 q3
+                   (Build_frame [num (cnt (List.length operands));
+                                 num (cnt (List.length operands))] echo_inst)).
+          - reflexivity.
+          - exact Hwrite. } } } }
+Qed.
+
 End Execution.
+
+(* --- the milestone's statement --- *)
+
+(* The contract's statement, for the instances and the host it quantifies. The
+   section's lemmas are generalised over exactly those, so the proof
+   instantiates them with the contract's own. *)
+Lemma echo_operands_proof
+    {hh : host_function_class} {mm : BlockUpdateMemory}
+    {rr : @host hh mm}
+    (stdout : host_state -> list Byte.byte)
+    (operands : list (list Byte.byte))
+    (ready : machine -> Prop)
+    (inst_root inst_echo : moduleinst)
+    (ad_read ad_write ad_count ad_byte : funcaddr)
+    (rc rb rw : funcaddr)
+    (ent : funcaddr)
+    (Hex_count : exported root_module inst_root "arg_count" rc)
+    (Hex_byte : exported root_module inst_root "arg_byte" rb)
+    (Hex_write : exported root_module inst_root "write_byte" rw)
+    (Hex_echo : exported echo_module inst_echo "echo" ent)
+    (Hlinked : forall q, ready q ->
+       echo_linked root_module echo_module inst_root inst_echo
+         ad_read ad_write ad_count ad_byte rc rb rw q)
+    (Hmodel : host_model stdout operands ad_count ad_byte ad_write ready)
+    (Haddr : addressable operands) :
+  forall q f, ready q ->
+  exists q',
+    stdout (fst q') = stdout (fst q) ++ echo_output operands /\
+    reduce_trans (fst q, snd q, f, invocation ent [])
+                  (fst q', snd q', f, []).
+Proof.
+  intros q f Hready.
+  (* the proof's models come from the contract's host model *)
+  destruct (echo_models_of_contract (hfc := hh) (memory := mm) (runtime := rr)
+              ad_read ad_write ad_count ad_byte rc rb rw inst_root inst_echo
+              stdout operands ready Hlinked Hmodel) as [Hbytes Hwrites].
+  (* the count, from root's arg_count *)
+  destruct (echo_count_event_of_host_model (hfc := hh) (memory := mm) (runtime := rr)
+              ad_read ad_write ad_count ad_byte rc rb rw inst_root inst_echo
+              stdout operands ready
+              (fun q0 Hq0 => Hlinked q0 Hq0) Hmodel q Hready)
+    as [q1 [Hready1 Hcount]].
+  (* the linking gives the store's own function for the echo export *)
+  destruct (Hlinked q Hready) as [Hrootlink Hecholink].
+  unfold echo_linked in Hecholink.
+  destruct (echo_linked_shape (snd q) inst_echo rc rb rw Hecholink)
+    as [own_operand [own_echo [own_start [Hfuncs [Hown_op [Hown_echo Hown_start]]]]]].
+  (* the export at index 4 is the module's own echo function *)
+  assert (Hentry : ent = own_echo).
+  { pose proof (echo_export_echo inst_echo ent Hex_echo) as Hexp.
+    rewrite Hfuncs in Hexp. cbn in Hexp. injection Hexp as <-. reflexivity. }
+  (* echo runs: the body is echo_body, the locals are the count and the index *)
+  destruct (echo_runs (hfc := hh) (memory := mm) (runtime := rr)
+              ad_read ad_write ad_count ad_byte rc rb rw inst_root inst_echo
+              Hex_count Hex_byte Hex_write
+              stdout operands ready
+              (fun q0 Hq0 => Hlinked q0 Hq0) q Hready Haddr Hbytes Hwrites
+              (ex_intro _ q1 (conj Hready1 Hcount)))
+    as [q2 [Hready2 [Hout2 Hrun2]]].
+  (* the invocation itself *)
+  assert (Hcall : reduce_trans
+            (fst q, snd q, f, invocation ent [])
+            (fst q2, snd q2, f, [])).
+  { eapply rt_trans.
+    { apply (invoke_native q q2 f ent inst_echo 4%N
+               [T_num T_i32; T_num T_i32] echo_body
+               [] []
+               [] [num I32.zero; num I32.zero] []
+               (Build_frame [num (cnt (List.length operands));
+                             num (cnt (List.length operands))] inst_echo));
+      try reflexivity.
+      - rewrite Hentry. exact Hown_echo.
+      - (* the body: echo's code runs from the count call to the LF *)
+        exact Hrun2. }
+    apply rt_refl. }
+  exists q2. split.
+  { (* the bytes echo writes *)
+    unfold echo_output.
+    rewrite Hout2.
+    rewrite echo_bytes_join. reflexivity. }
+  exact Hcall.
+Qed.
+
+Theorem join_accepted : EchoContract.join root_bytes echo_bytes.
+Proof.
+  exists root_module, echo_module.
+  split; [exact root_decodes |]. split; [exact echo_decodes |].
+  intros hh mm rr.
+  split; [apply echo_is_linkable |].
+  (* echo_operands quantifies the instances, the addresses, the exports, the
+     linking and the host's model; supply the contract's own. *)
+  intros stdout operands ready inst_root inst_echo
+         ad_read ad_write ad_count ad_byte rc rb rw ent
+         Hex_count Hex_byte Hex_write Hex_echo Hlinked Hmodel Haddr.
+  apply (echo_operands_proof (hh := hh) (mm := mm) (rr := rr)
+           stdout operands ready inst_root inst_echo
+           ad_read ad_write ad_count ad_byte rc rb rw ent
+           Hex_count Hex_byte Hex_write Hex_echo Hlinked Hmodel Haddr).
+Qed.
+
+Print Assumptions join_accepted.
