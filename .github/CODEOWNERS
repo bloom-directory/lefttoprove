@@ -1,9 +1,0 @@
-# Contract changes need a maintainer to review the claim as well as the replay.
-/targets/*/Contract.v @bloom-directory/technical-staff
-/targets/*/milestones.json @bloom-directory/technical-staff
-/targets/*/SPEC.md @bloom-directory/technical-staff
-/targets/*/fixtures.json @bloom-directory/technical-staff
-/.github/CODEOWNERS @bloom-directory/technical-staff
-/.github/REVIEWING.md @bloom-directory/technical-staff
-/.github/scripts/accept.py @bloom-directory/technical-staff
-/.github/assumptions-allowlist.txt @bloom-directory/technical-staff

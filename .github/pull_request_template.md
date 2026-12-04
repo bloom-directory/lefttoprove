@@ -20,7 +20,7 @@ Update SPEC.md and, when needed, Contract.v, milestones.json or fixtures.json.
 For scope and contract maintenance, include the expected outcome, host
 assumptions, and evidence that each advertised case can occur.
 
-Reviewers use the [review guide](https://github.com/bloom-directory/lefttoprove/blob/main/.github/REVIEWING.md).
+Reviewers use the [review guide](https://github.com/bloom-directory/lefttoprove/blob/main/REVIEWING.md).
 
 ## Credit
 
