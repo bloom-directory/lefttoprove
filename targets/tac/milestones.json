@@ -1,0 +1,12 @@
+{
+  "milestones": [
+    {
+      "id": "tac.records",
+      "title": "Reverse LF-terminated records",
+      "summary": "The tac export consumes up to 65536 stdin bytes of complete LF-terminated records through root and appends the records to stdout in reverse order, preserving every record byte and returning 0.",
+      "statement": "records",
+      "theorem": "records_accepted",
+      "requires": ["root.io"]
+    }
+  ]
+}
