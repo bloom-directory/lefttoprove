@@ -15,6 +15,14 @@
       "statement": "exit_status",
       "theorem": "exit_status_accepted",
       "requires": ["head.lines", "root.exit"]
+    },
+    {
+      "id": "head.completion",
+      "title": "Complete through root.exit",
+      "summary": "_start reaches root.exit with status 0 after copying the requested lines or 1 for invalid arguments, then completes with the expected output under a responsive exit host.",
+      "statement": "completion",
+      "theorem": "completion_accepted",
+      "requires": ["head.lines", "root.exit"]
     }
   ]
 }

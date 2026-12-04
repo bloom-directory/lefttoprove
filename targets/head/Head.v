@@ -1328,7 +1328,7 @@ Definition head_frame := Build_frame [word I32.zero] head_inst.
 
 Lemma head_valid q n :
   ready q -> line_count args = Some n -> n < bound ->
-  exists q',
+  exists q', ready q' /\
     (forall caller,
        reduce_trans (fst q, snd q, caller, invocation head_at [])
                     (fst q', snd q', caller, [v_to_e (i32 0)])) /\
@@ -1353,7 +1353,7 @@ Proof.
     eapply runs_then; [apply block_done; reflexivity |].
     apply runs_now. split; reflexivity. }
   destruct Hbody as [q' [f' [es' [Hrun [-> ->]]]]].
-  exists q2. split.
+  exists q2. split; [exact Hq2 |]. split.
   - intro caller.
     eapply invoke_native with (args := []) (defaults := [word I32.zero])
       (results := [word (I32.repr 0)]).
@@ -1367,7 +1367,7 @@ Qed.
 
 Lemma head_usage q :
   ready q -> usage_error args ->
-  exists q',
+  exists q', ready q' /\
     (forall caller,
        reduce_trans (fst q, snd q, caller, invocation head_at [])
                     (fst q', snd q', caller, [v_to_e (i32 1)])) /\
@@ -1388,7 +1388,7 @@ Proof.
     eapply runs_then; [apply block_done; reflexivity |].
     apply runs_now. split; reflexivity. }
   destruct Hbody as [q' [f' [es' [Hrun [-> ->]]]]].
-  exists q1. split.
+  exists q1. split; [exact Hq1 |]. split.
   - intro caller.
     eapply invoke_native with (args := []) (defaults := [word I32.zero])
       (results := [word (I32.repr 1)]).
@@ -1415,8 +1415,14 @@ Proof.
   pose proof (head_export_head _ _ Hentry) as He. rewrite Hf in He. cbn in He.
   injection He as He. subst entry.
   split.
-  - intros n Hcount Hn. eapply head_valid; eassumption.
-  - intro Husage. eapply head_usage; eassumption.
+  - intros n Hcount Hn.
+    edestruct (head_valid stdin stdout args ready root_inst head_inst ar aw ac ab rr rw rc rb)
+      as [finish [_ Hrun]]; try eassumption.
+    now exists finish.
+  - intro Husage.
+    edestruct (head_usage stdin stdout args ready root_inst head_inst ar aw ac ab rr rw rc rb)
+      as [finish [_ Hrun]]; try eassumption.
+    now exists finish.
 Qed.
 
 Theorem lines_accepted : HeadContract.lines root_bytes head_bytes.
@@ -1430,9 +1436,37 @@ Print Assumptions lines_accepted.
 
 (** * head.exit *)
 
-Lemma head_exit_proof {hfc : host_function_class} {memory : BlockUpdateMemory}
+Lemma head_reaches_exit {hfc : host_function_class} {memory : BlockUpdateMemory}
     (runtime : @host hfc memory) :
-  @exits_with_status hfc memory runtime root_module head_module.
+  forall stdin stdout args (ready : machine -> Prop) root_inst head_inst
+         adapter_read adapter_write adapter_count adapter_byte
+         root_read root_write root_count root_byte root_exit entry,
+    exported root_module root_inst "read_byte" root_read ->
+    exported root_module root_inst "write_byte" root_write ->
+    exported root_module root_inst "arg_count" root_count ->
+    exported root_module root_inst "arg_byte" root_byte ->
+    exported root_module root_inst "exit" root_exit ->
+    exported head_module head_inst "_start" entry ->
+    (forall q, ready q ->
+       head_exit_linked root_module head_module root_inst head_inst
+         adapter_read adapter_write adapter_count adapter_byte
+         root_read root_write root_count root_byte root_exit q) ->
+    host_model stdin stdout args adapter_read adapter_write adapter_count adapter_byte ready ->
+    addressable args ->
+    forall q, ready q ->
+      forall failed : bool,
+        (if failed then usage_error args
+         else exists n, line_count args = Some n /\ n < bound) ->
+        exists mid, ready mid /\
+          stdout (fst mid) = stdout (fst q) ++
+           (if failed then []
+            else match line_count args with
+                 | Some n => line_prefix n (stdin (fst q))
+                 | None => []
+                 end) /\
+          forall caller,
+            reduce_trans (at_code q caller (invocation entry []))
+              (RootContract.exit_checkpoint mid caller (Build_frame [] head_inst) root_exit (i32 (command_status failed))).
 Proof.
   intros stdin stdout args ready root_inst head_inst ar aw ac ab rr rw rc rb re entry
     Hr Hw Hc Hb He Hentry Hlinked Hmodel Haddr q Hq failed Hfailed.
@@ -1449,18 +1483,31 @@ Proof.
   assert (Hexit : lookup_N (inst_funcs head_inst) 4%N = Some re) by (rewrite Hf; reflexivity).
   destruct failed.
   - edestruct (head_usage stdin stdout args ready root_inst head_inst ar aw ac ab rr rw rc rb)
-      as [q1 [Hcall Hout]]; try eassumption.
-    exists q1. split; [rewrite Hout, List.app_nil_r; reflexivity |].
-    intros q' final Hend Hend_run caller.
-    exact (launch _ _ _ _ _ _ caller head_inst t h re 4%N 7%N 4%N (i32 1) final
-      Hstart Hrun Hexit Hcall Hend Hend_run).
+      as [q1 [Hready [Hcall Hout]]]; try eassumption.
+    exists q1. split; [exact Hready |]. split; [now rewrite Hout, List.app_nil_r |].
+    exact (Root.launch_reaches_exit q q1 head_inst t h re 4%N 7%N 4%N (i32 1)
+      Hstart Hrun Hexit Hcall).
   - destruct Hfailed as [n [Hcount Hn]].
     edestruct (head_valid stdin stdout args ready root_inst head_inst ar aw ac ab rr rw rc rb)
-      as [q1 [Hcall Hout]]; try eassumption.
-    exists q1. split; [rewrite Hcount; exact Hout |].
-    intros q' final Hend Hend_run caller.
-    exact (launch _ _ _ _ _ _ caller head_inst t h re 4%N 7%N 4%N (i32 0) final
-      Hstart Hrun Hexit Hcall Hend Hend_run).
+      as [q1 [Hready [Hcall Hout]]]; try eassumption.
+    exists q1. split; [exact Hready |]. split; [now rewrite Hcount |].
+    exact (Root.launch_reaches_exit q q1 head_inst t h re 4%N 7%N 4%N (i32 0)
+      Hstart Hrun Hexit Hcall).
+Qed.
+
+Lemma head_exit_proof {hfc : host_function_class} {memory : BlockUpdateMemory}
+    (runtime : @host hfc memory) :
+  @exits_with_status hfc memory runtime root_module head_module.
+Proof.
+  intros stdin stdout args ready root_inst head_inst ar aw ac ab rr rw rc rb re entry
+    Hr Hw Hc Hb He Hentry Hlinked Hmodel Haddr q Hq failed Hfailed.
+  destruct (head_reaches_exit runtime stdin stdout args ready root_inst head_inst ar aw ac ab rr rw rc rb re entry
+      Hr Hw Hc Hb He Hentry Hlinked Hmodel Haddr q Hq failed Hfailed) as [mid [Hmid [Hout Hreach]]].
+  exists mid. split; [exact Hout |].
+  intros finish final Hend Hcall caller.
+  eapply rt_trans; [apply Hreach |].
+  exact (Root.exit_checkpoint_finishes mid finish caller (Build_frame [] head_inst)
+    re (i32 (command_status failed)) final Hend (Hcall (Build_frame [] head_inst))).
 Qed.
 
 Theorem exit_status_accepted : HeadContract.exit_status root_bytes head_bytes.
@@ -1471,3 +1518,22 @@ Proof.
 Qed.
 
 Print Assumptions exit_status_accepted.
+
+Lemma head_completion_proof {hfc : host_function_class} {memory : BlockUpdateMemory}
+    (runtime : @host hfc memory) :
+  @completes_with_status hfc memory runtime root_module head_module.
+Proof.
+  intros stdin stdout args ready root_inst head_inst ar aw ac ab rr rw rc rb re entry
+    Hr Hw Hc Hb He Hentry Hlinked Hmodel Haddr Hprogress q Hq failed Hfailed.
+  destruct (head_reaches_exit runtime stdin stdout args ready root_inst head_inst ar aw ac ab rr rw rc rb re entry
+      Hr Hw Hc Hb He Hentry Hlinked Hmodel Haddr q Hq failed Hfailed) as [mid [Hmid [Hout Hreach]]].
+  exists mid. split; [exact Hmid |].
+  eapply Root.completes_at_exit; eassumption.
+Qed.
+
+Theorem completion_accepted : HeadContract.completion root_bytes head_bytes.
+Proof.
+  exists root_module, head_module.
+  split; [exact root_decodes | split; [exact head_decodes |]].
+  intros hfc memory runtime. split; [exact head_is_exit_linkable | exact (head_completion_proof runtime)].
+Qed.

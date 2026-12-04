@@ -286,9 +286,62 @@ Definition root_file_imports
 Definition exit_end (final : list administrative_instruction) : Prop :=
   final = [] \/ final = [AI_trap].
 
+(* A completion claim supplies a real path through the checkpoint. This is
+   useful beyond exit: the checkpoint can be any promised host call. *)
+Definition completes_through {state : Type} (runs : state -> state -> Prop)
+    (start checkpoint : state) (outcome : state -> Prop) : Prop :=
+  runs start checkpoint /\ exists finish, runs checkpoint finish /\ outcome finish.
+
+(* A program that prints and then stalls can reach the checkpoint, but it
+   cannot satisfy a completion claim. *)
+Section CompletionRegression.
+  Inductive state := BeforeOutput | AfterOutput | Halted.
+  Inductive runs : state -> state -> Prop :=
+  | print : runs BeforeOutput AfterOutput
+  | stay : forall q, runs q q.
+
+  Example a_conditional_exit_can_pass_when_exit_is_unavailable :
+    forall finish, runs AfterOutput finish -> finish = Halted ->
+                   runs BeforeOutput finish.
+  Proof.
+    intros finish Hrun ->. inversion Hrun.
+  Qed.
+
+  Example output_without_completion_is_rejected :
+    ~ completes_through runs BeforeOutput AfterOutput (fun q => q = Halted).
+  Proof.
+    intros [_ [finish [Hrun ->]]]. inversion Hrun.
+  Qed.
+End CompletionRegression.
+
 Section Execution.
 Context {hfc : host_function_class} {memory : BlockUpdateMemory}
         {runtime : @host hfc memory}.
+
+(* This capability is required of the linked exit operation at every
+   ready state. It supplies a reduction and preserves already written
+   bytes. It covers a host that returns and one that unwinds via a trap. *)
+Definition exit_progress (stdout : host_state -> list Byte.byte)
+    (ready : host_state * store_record -> Prop) (exit : funcaddr) : Prop :=
+  forall mid status, ready mid ->
+    exists (finish : host_state * store_record) final,
+      exit_end final /\ stdout (fst finish) = stdout (fst mid) /\
+      forall f, reduce_trans (fst mid, snd mid, f, invocation exit [status])
+                             (fst finish, snd finish, f, final).
+
+Definition exit_checkpoint (mid : host_state * store_record)
+    (caller local : frame) (exit : funcaddr) (status : value) :=
+  (fst mid, snd mid, caller, [AI_frame 0 local [AI_label 0 [] (invocation exit [status])]]).
+
+(* The same execution reaches the exit invocation with the specified
+   status and then ends with the required observable output. *)
+Definition command_completes (start mid : host_state * store_record)
+    (entry exit : funcaddr) (status : value)
+    (stdout : host_state -> list Byte.byte) (output : list Byte.byte) : Prop :=
+  exists local, forall caller,
+    completes_through reduce_trans (fst start, snd start, caller, invocation entry [])
+      (exit_checkpoint mid caller local exit status)
+      (fun '(hs, _, f, final) => f = caller /\ exit_end final /\ stdout hs = output).
 
 (* Non-vacuity: some store and instance satisfy every linking hypothesis of
    the statement at once, with all four adapter imports bound and all four
