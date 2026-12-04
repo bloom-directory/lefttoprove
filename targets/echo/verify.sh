@@ -6,7 +6,7 @@ root=$here/../root
 : "${WASMCERT:?Set WASMCERT to the built WasmCert-Rocq checkout}"
 wasmcert=$(CDPATH= cd -- "$WASMCERT" && pwd)
 theories="$wasmcert/_build/default/theories"
-expected=58a3d3f8b7af4dc8aa9351f254a9e672643b21f8
+expected=ca398b783ee58063d967891c0e149f6bd51d00ed
 if [ "$(git -C "$wasmcert" rev-parse HEAD)" != "$expected" ]; then
     printf 'Expected WasmCert-Rocq revision %s\n' "$expected" >&2
     exit 1
@@ -66,4 +66,4 @@ rocq compile -q "$@" proof/Steps.v
 rocq compile -q "$@" proof/Root.v
 rocq compile -q "$@" proof/Echo.v
 "$here/../../verify" -silent "$@" RootIO.Echo
-printf '%s\n' 'echo proof checked.'
+printf '%s\n' 'root I/O and echo proofs checked.'
