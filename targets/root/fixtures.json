@@ -177,6 +177,7 @@
   },
   {
     "name": "no preopen",
+    "preopens": [],
     "milestone": "root.preopens",
     "start": "fio 0 empty.txt",
     "stdoutHex": "",
@@ -245,5 +246,16 @@
     "stdinHex": "71",
     "exit_status": 15,
     "note": "open_arg returns -5 (OpenFailed)"
+  },
+  {
+    "name": "same path in two live preopens",
+    "milestone": "root.preopens",
+    "start": "fio pair shared.bin",
+    "preopens": [
+      {"shared.bin": "4100"},
+      {"shared.bin": "ff42"}
+    ],
+    "stdoutHex": "4100ff42",
+    "exit_status": 0
   }
 ]
