@@ -17,7 +17,21 @@ target=$1
 shift
 repo=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 targets=$repo/targets
-if [ "$target" = root ] || [ ! -f "$targets/$target/$target.wat" ]; then
+argument_policy=$(python3 -c '
+import json
+import sys
+
+with open(sys.argv[1]) as registry:
+    target = json.load(registry)["targets"].get(sys.argv[2], {})
+settings = target.get("run")
+if settings is not None:
+    accepts_args = settings.get("accepts_args")
+    if not isinstance(accepts_args, bool):
+        sys.exit(f"{sys.argv[2]}: run.accepts_args must be true or false")
+    print("allowed" if accepts_args else "forbidden")
+' "$repo/.github/targets.json" "$target")
+
+if [ -z "$argument_policy" ] || [ ! -f "$targets/$target/$target.wat" ]; then
     if [ -f "$target" ]; then
         exec wasmtime run "$target" "$@"
     fi
@@ -26,14 +40,10 @@ if [ "$target" = root ] || [ ! -f "$targets/$target/$target.wat" ]; then
     exit 2
 fi
 
-case $target in
-    cat|uniq|wc)
-        if [ "$#" -ne 0 ]; then
-            printf 'Usage: ./run %s < input\n' "$target" >&2
-            exit 2
-        fi
-        ;;
-esac
+if [ "$argument_policy" = forbidden ] && [ "$#" -ne 0 ]; then
+    printf 'Usage: ./run %s < input\n' "$target" >&2
+    exit 2
+fi
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

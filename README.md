@@ -11,7 +11,7 @@ Start with [root](targets/root/SPEC.md), a shared WASI support library for comma
 | Work | What you need |
 | --- | --- |
 | Clone and use the scripts | Git and a POSIX shell (`sh`) |
-| Run a Wasm artifact | [Wasmtime](https://docs.wasmtime.dev/cli.html) for `./run` |
+| Run a Wasm artifact | [Wasmtime](https://docs.wasmtime.dev/cli.html), plus Python 3 when running a target by name |
 | Assemble WAT to Wasm | A WAT assembler such as [wasm-tools](https://github.com/bytecodealliance/wasm-tools), when the contribution ships WAT |
 | Replay proofs | Python 3 and Docker for `./verify`, or Python 3, [Rocq](https://rocq-prover.org/), and the pinned [WasmCert-Rocq](https://github.com/WasmCert/WasmCert-Rocq) build for native replay |
 
@@ -26,7 +26,9 @@ printf 'a\nb\nc\n' | ./run head -n 2
 ./verify root
 ```
 
-`./run` assembles the command and its shared WASI modules, then runs it under Wasmtime. It forwards arguments after the target name to the command. `./verify` assembles the artifacts described in [.github/targets.json](.github/targets.json), embeds their bytes in the proof, compiles the sources, and checks the resulting Rocq library. Run `./verify --list` to see the registered proof targets.
+`./run` assembles the command and its shared WASI modules, then runs it under Wasmtime. Each runnable target declares whether it accepts arguments in the target registry. [.github/targets.json](.github/targets.json)
+
+`./verify` assembles the registered artifacts, embeds their bytes in the proof, compiles the sources, and checks the resulting Rocq library. Run `./verify --list` to see the registered proof targets.
 
 Proof replay uses the pinned Docker image by default. For native replay, put Rocq and wasm-tools on `PATH` and set `WASMCERT` to the [pinned WasmCert build](targets/root/README.md#replay-the-proof). You can also supply the Wasm artifacts explicitly for native replay, in the order listed in the registry.
 

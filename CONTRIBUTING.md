@@ -73,7 +73,9 @@ A reviewer should be able to follow the exact `.wasm` bytes through decoding and
 
 Put the implementation, proof, and reproduction instructions beside the task brief. For a registered target, `./verify <target>` assembles the WAT, embeds the exact bytes, compiles the required Rocq sources, and checks the resulting library. Maintain the target's artifact paths, source directories, contracts, and proof module in [.github/targets.json](.github/targets.json). The acceptance check records `Print Assumptions` for each proved milestone.
 
-Commands that use the shared WASI Preview 1 modules can be run as `./run <target>`. Document any arguments or Wasmtime options needed for the target's supported invocation. Keep installation separate from replay and document any required tool versions.
+Commands that use the shared WASI Preview 1 modules can be run as `./run <target>`. Add `"run": {"accepts_args": true}` to the target's entry if it takes arguments, or use `false` for a command that takes no arguments. Omit the `run` entry for libraries. The launcher assembles `targets/<target>/<target>.wat`. [.github/targets.json](.github/targets.json)
+
+Document any arguments or Wasmtime options needed for the target's supported invocation. Keep installation separate from replay and document any required tool versions.
 
 A partial contribution is welcome. In the pull request, list the properties that replay today and the obligations that remain open. Passing fixtures are compatibility evidence. A verified result also needs a checked theorem and a clear connection to its artifact.
 
