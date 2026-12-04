@@ -7,20 +7,20 @@ This milestone is `wc -l -c` on stdin, built on the [root byte I/O layer](../roo
 With `wasm-tools` and Wasmtime on `PATH`, run from the repository root:
 
 ```sh
-printf 'one\ntwo\n' | ./targets/wc/run.sh
+printf 'one\ntwo\n' | ./run wc
 ```
 
 This prints `      2       8`. Replay was tested with wasm-tools 1.252.0 and Wasmtime 42.0.1. The [reference fixtures](https://lefttoprove.com/bundles/wc.json) match byte for byte.
 
 ## Replay the proof
 
-Build the pinned WasmCert checkout as described in the [root README](../root/README.md#replay-the-proof), then run:
+With Docker available, run from the repository root:
 
 ```sh
-WASMCERT=/path/to/WasmCert-Rocq ./targets/wc/verify.sh
+./verify wc
 ```
 
-The script assembles and embeds `root.wasm` and `wc.wasm`, compiles the contract and the proof, prints the assumptions, and checks the compiled libraries. When assembly and Rocq run separately, pass both binaries as arguments in that order.
+The script assembles and embeds `root.wasm` and `wc.wasm`, compiles the contract and the proof, prints the assumptions, and checks the compiled libraries. For [native replay](../root/README.md#replay-the-proof) with preassembled bytes, use `./verify wc root.wasm wc.wasm` with `WASMCERT` set.
 
 ## What the proof covers
 

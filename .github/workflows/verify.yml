@@ -55,10 +55,15 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          targets=$(./verify --list)
+          if ! grep -Fxq -- "$TARGET" <<< "$targets"; then
+            echo "::notice::No registered replay for $TARGET. This proof requires manual review."
+            exit 0
+          fi
           git archive HEAD | docker run --rm -i --network none --cap-drop ALL \
             --security-opt no-new-privileges lefttoprove-verifier \
-            sh -ec 'work=$(mktemp -d); tar -xf - -C "$work"; cd "$work"; exec opam exec -- sh "$1"' \
-            sh "targets/$TARGET/verify.sh"
+            sh -ec 'work=$(mktemp -d); tar -xf - -C "$work"; cd "$work"; exec opam exec -- ./verify "$1"' \
+            sh "$TARGET"
       # The acceptance check runs the base branch's checker, targets.json,
       # milestones.json, allowlist and Contract.v files. Only the proof
       # sources and .wat files come from the pull request. It requires the

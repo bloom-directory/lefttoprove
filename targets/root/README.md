@@ -26,13 +26,13 @@ Use Rocq 9.2.0 and build [WasmCert-Rocq](https://github.com/WasmCert/WasmCert-Ro
 opam exec -- dune build theories/opsem.vo theories/binary_format_parser.vo
 ```
 
-Set `WASMCERT` to that checkout and run from this repository with its Rocq tools on `PATH`. Replay uses `sh`, Git, and standard Unix tools such as `od`, `awk`, and `mktemp`. Dune is needed for the one-time WasmCert build.
+Run with Docker using the repository's pinned checker image. For native replay, set `WASMCERT` to the built checkout and put Rocq and wasm-tools on `PATH`. Dune is needed for the one-time WasmCert build.
 
 ```sh
-WASMCERT=/path/to/WasmCert-Rocq ./targets/root/verify.sh
+./verify root
 ```
 
-The script assembles and embeds `root.wasm`, compiles the contract and proof, prints the proof's assumptions, and independently checks the compiled libraries. When assembly and Rocq run separately, pass `root.wasm` as the argument.
+The script assembles and embeds `root.wasm`, compiles the contract and proof, prints the proof's assumptions, and independently checks the compiled libraries. For native replay with preassembled bytes, use `./verify root root.wasm` with `WASMCERT` set.
 
 ## What the proof covers
 
@@ -54,11 +54,11 @@ Assembled with wasm-tools 1.252.0, the SHA-256 of `root.wasm` is `12c68782125ebc
 
 ## Step lemmas
 
-[Steps.v](Steps.v) holds WasmCert execution steps that don't mention a particular module, so other targets can reuse them. `verify.sh` for root and cat compiles it before the proofs. It provides:
+[Steps.v](Steps.v) holds WasmCert execution steps that don't mention a particular module, so other targets can reuse them. `./verify` compiles it before the proofs for root and its dependent targets. It provides:
 
 - `at_code`, `one_step`, `step_then` and `lift_run`, for chaining steps and running code inside a label context.
 - `invoke_native`, for calling a native function with any number of parameters, locals and results, given a run of its body in a fresh frame.
 - `call_import` and `prefix_call`, for a `call` with values below it and code after it.
 - `local_get_step`, `local_set_step`, `relop_i32_step`, `binop_i32_step`, `br_if_true_step`, `br_if_false_step` and `drop_step`, for single instructions.
 
-A target that uses it copies `targets/root/Steps.v` into its replay directory and compiles it in the `RootIO` namespace, as cat's `verify.sh` does.
+For targets that depend on root, `./verify` includes `targets/root/Steps.v` in the replay and compiles it in the `RootIO` namespace.

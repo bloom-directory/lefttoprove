@@ -7,20 +7,20 @@ The first `cat` milestone is a no-argument, stdin-only copy built on the [root b
 With `wasm-tools` and Wasmtime on `PATH`, run from the repository root:
 
 ```sh
-printf 'hello\n' | ./targets/cat/run.sh
+printf 'hello\n' | ./run cat
 ```
 
 Replay was tested with wasm-tools 1.252.0 and Wasmtime 42.0.1. The script assembles three modules in a temporary directory and preloads the adapter and runtime before starting `cat`.
 
 ## Replay the proof
 
-Build the pinned WasmCert checkout as described in the [root README](../root/README.md#replay-the-proof), then run:
+With Docker available, run from the repository root:
 
 ```sh
-WASMCERT=/path/to/WasmCert-Rocq ./targets/cat/verify.sh
+./verify cat
 ```
 
-The script assembles and embeds `root.wasm` and `cat.wasm`, compiles both contracts, the step lemmas and both proofs, prints their assumptions, and independently checks the compiled libraries. When assembly and Rocq run separately, pass both binaries as arguments in that order.
+The script assembles and embeds `root.wasm` and `cat.wasm`, compiles both contracts, the step lemmas and both proofs, prints their assumptions, and independently checks the compiled libraries. For [native replay](../root/README.md#replay-the-proof) with preassembled bytes, use `./verify cat root.wasm cat.wasm` with `WASMCERT` set.
 
 ## What the proof covers
 
