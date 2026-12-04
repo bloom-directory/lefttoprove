@@ -17,21 +17,9 @@ target=$1
 shift
 repo=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 targets=$repo/targets
-argument_policy=$(python3 -c '
-import json
-import sys
-
-with open(sys.argv[1]) as registry:
-    target = json.load(registry)["targets"].get(sys.argv[2], {})
-settings = target.get("run")
-if settings is not None:
-    accepts_args = settings.get("accepts_args")
-    if not isinstance(accepts_args, bool):
-        sys.exit(f"{sys.argv[2]}: run.accepts_args must be true or false")
-    print("allowed" if accepts_args else "forbidden")
-' "$repo/.github/targets.json" "$target")
-
-if [ -z "$argument_policy" ] || [ ! -f "$targets/$target/$target.wat" ]; then
+config=$targets/$target/run.conf
+module=$targets/$target/$target.wat
+if [ ! -f "$config" ] || [ ! -f "$module" ]; then
     if [ -f "$target" ]; then
         exec wasmtime run "$target" "$@"
     fi
@@ -40,16 +28,26 @@ if [ -z "$argument_policy" ] || [ ! -f "$targets/$target/$target.wat" ]; then
     exit 2
 fi
 
-if [ "$argument_policy" = forbidden ] && [ "$#" -ne 0 ]; then
-    printf 'Usage: ./run %s < input\n' "$target" >&2
-    exit 2
-fi
+argument_policy=$(cat "$config")
+case $argument_policy in
+    accepts_args=true) ;;
+    accepts_args=false)
+        if [ "$#" -ne 0 ]; then
+            printf 'Usage: ./run %s < input\n' "$target" >&2
+            exit 2
+        fi
+        ;;
+    *)
+        printf '%s: expected accepts_args=true or accepts_args=false\n' "$config" >&2
+        exit 2
+        ;;
+esac
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 wasm-tools parse "$targets/root/wasi-p1.wat" -o "$work/wasi-p1.wasm"
 wasm-tools parse "$targets/root/root.wat" -o "$work/root.wasm"
-wasm-tools parse "$targets/$target/$target.wat" -o "$work/$target.wasm"
+wasm-tools parse "$module" -o "$work/$target.wasm"
 
 wasmtime run --preload "root_host=$work/wasi-p1.wasm" \
     --preload "root=$work/root.wasm" "$work/$target.wasm" "$@"

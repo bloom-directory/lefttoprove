@@ -14,7 +14,6 @@
       ]
     },
     "cat": {
-      "run": {"accepts_args": false},
       "contracts": [
         {"module": "RootContract", "path": "targets/root/Contract.v"},
         {"module": "CatContract", "path": "targets/cat/Contract.v"}
@@ -28,7 +27,6 @@
       ]
     },
     "head": {
-      "run": {"accepts_args": true},
       "contracts": [
         {"module": "RootContract", "path": "targets/root/Contract.v"},
         {"module": "HeadContract", "path": "targets/head/Contract.v"}
@@ -42,7 +40,6 @@
       ]
     },
     "wc": {
-      "run": {"accepts_args": false},
       "contracts": [
         {"module": "RootContract", "path": "targets/root/Contract.v"},
         {"module": "WcContract", "path": "targets/wc/Contract.v"}
@@ -56,7 +53,6 @@
       ]
     },
     "uniq": {
-      "run": {"accepts_args": false},
       "contracts": [
         {"module": "RootContract", "path": "targets/root/Contract.v"},
         {"module": "UniqContract", "path": "targets/uniq/Contract.v"}

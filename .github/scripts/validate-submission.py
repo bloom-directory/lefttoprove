@@ -31,11 +31,11 @@ def validate_scope(folder, changes):
     spec = str(folder / "SPEC.md")
     if spec not in changes:
         sys.exit(f"A scope submission must change {spec}.")
-    allowed = {spec, str(folder / "Contract.v"), str(folder / "fixtures.json"), str(folder / "milestones.json")}
+    scope_files = ("SPEC.md", "Contract.v", "fixtures.json", "milestones.json", "run.conf")
+    allowed = {str(folder / name) for name in scope_files}
     for path in changes:
         if path not in allowed:
-            sys.exit("A scope submission may only change SPEC.md, Contract.v, fixtures.json, "
-                     f"and milestones.json in {folder}: {path}")
+            sys.exit(f"A scope submission may only change {', '.join(scope_files)} in {folder}: {path}")
     validate_milestone_statements(folder)
 
 
@@ -75,7 +75,7 @@ def validate_maintenance(pull, target, changes):
         path.startswith(".github/")
         or path in {"ltp", "run", "verify"}
         or path.startswith("targets/root/")
-        or (path.startswith("targets/") and Path(path).name in {"Contract.v", "milestones.json"})
+        or (path.startswith("targets/") and Path(path).name in {"Contract.v", "milestones.json", "run.conf"})
         for path in changes
     ):
         sys.exit("Maintenance must touch a path covered by Recheck proofs.")
