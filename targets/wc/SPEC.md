@@ -1,8 +1,28 @@
 # wc
 
-The first profile is stdin-only `wc -l -c` in the C locale, with stdin connected to a pipe. Count LF bytes and total bytes, in that order, and print them as `"%7d %7d\n"`. GNU pads to 7 columns when stdin isn't a regular file, and a Wasm command can't tell the difference, so the pipe form is the one in scope.
-
 [Rocq contract](Contract.v) · [Scope and reference fixtures](https://lefttoprove.com/bundles/wc.json)
+
+## Proof brief
+
+### Invocation
+
+wc -l -c
+
+### Input domain
+
+Read finite piped stdin under LC_ALL=C. Input is shorter than 2^32 bytes and stdout writes succeed.
+
+### Proof obligation
+
+Count LF bytes and total bytes. Print both counts in decimal, right-aligned to at least seven columns, separated by one space and followed by LF. Report the counts for bytes read and return status 1 on a modeled read error.
+
+### Test cases
+
+Two lines, empty input, embedded NUL, and a final line without LF. Check the read-error status and exact output bytes.
+
+### Outside this profile
+
+Word and character counts, named files, regular-file stdin formatting, failed stdout writes, and inputs of 2^32 bytes or more.
 
 ## First milestone: counting through root
 

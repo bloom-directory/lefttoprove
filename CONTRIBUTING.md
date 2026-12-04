@@ -2,6 +2,13 @@
 
 Start with a task brief in `targets/`. Read the supported invocation, input domain, and host assumptions before choosing a first proof obligation. For [root](targets/root/SPEC.md), the stream operations are a useful starting point.
 
+Put the public-facing scope in `SPEC.md` under `## Proof brief`. Use the five
+level-three headings `Invocation`, `Input domain`, `Proof obligation`,
+`Test cases`, and `Outside this profile`. Each heading takes one short
+plain-text paragraph. The utility page, plaintext brief, and JSON bundle
+read these fields from the proof revision. Update them with any scope change
+and keep detailed statements and proof boundaries in their own sections.
+
 ## Use ltp
 
 `./ltp` at the repository root wraps the steps below. It needs `git` and `python3`, plus Docker for `check` and the [GitHub CLI](https://cli.github.com/) for `claim` and `submit`.

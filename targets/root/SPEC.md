@@ -1,8 +1,28 @@
 # root
 
-**Status:** Open. The [byte I/O milestone](README.md) has a checked core-Wasm proof for I/O and argument forwarding. The [exit status milestone](#second-milestone-exit-status-rootexit) has a checked proof too. The [file milestone](#third-milestone-files-under-a-preopen-rootpreopens) has a statement and fixtures and awaits a proof. The stdin-only [cat milestone](../cat/README.md) is built on the byte I/O milestone.
+The WASI support module shared by the verified utilities.
 
-**Target:** A small shared WASI 0.2 support library for WebAssembly commands.
+## Proof brief
+
+### Invocation
+
+root · shared WASI support module
+
+### Input domain
+
+Commands pass arguments, bytes, exit status, and preopened file handles through the core Wasm guest interface. Runtime fixtures use a WASI Preview 1 adapter.
+
+### Proof obligation
+
+Show that root forwards argument and byte operations, exit status, and file operations to the modeled adapter with the same arguments and results.
+
+### Test cases
+
+Empty and binary input, end of input, argument lookup, exit status, and opening, reading, writing, and closing files through a preopen.
+
+### Outside this profile
+
+Buffered I/O, the WASI adapter and host proofs, and a full libc ABI. WASI 0.2 is the longer-term library target.
 
 ## Goal
 

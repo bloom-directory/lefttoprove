@@ -1,8 +1,28 @@
 # uniq
 
-The first profile is `uniq` with no options in the C locale, reading stdin and writing stdout. Lines are byte strings split at LF. Keep the first line of each run of equal adjacent lines, in input order, and write each kept line followed by LF. A final line without LF is still a line: it is compared without the LF and written with one, as GNU uniq does.
-
 [Rocq contract](Contract.v) · [Scope and reference fixtures](https://lefttoprove.com/bundles/uniq.json)
+
+## Proof brief
+
+### Invocation
+
+uniq
+
+### Input domain
+
+Read stdin under LC_ALL=C with no options. Lines are separated by LF and each is shorter than 2^20 bytes excluding LF.
+
+### Proof obligation
+
+Emit the first line of each adjacent run of identical byte lines, adding LF even for a final unterminated line. On a modeled read error, emit the result for the bytes already read and report status 1.
+
+### Test cases
+
+Adjacent duplicates, repeats in separate runs, empty lines, and a final line without LF. Check the read-error status.
+
+### Outside this profile
+
+Flags, file operands, locale-sensitive comparison, overlong lines, and failed stdout writes.
 
 ## First milestone: deduplicating through root
 

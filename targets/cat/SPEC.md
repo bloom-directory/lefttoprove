@@ -1,8 +1,28 @@
 # cat
 
-The first profile copies a finite byte stream from stdin to stdout with no arguments. Successful writes of nonempty buffers make positive progress. Prove byte-for-byte equality across read boundaries and short writes. The first milestone covers byte-at-a-time copying through the [root](../root/SPEC.md) interface and its modeled errors. It has a [checked proof](README.md).
-
 [Rocq contract](Contract.v) · [Scope and reference fixtures](https://lefttoprove.com/bundles/cat.json)
+
+## Proof brief
+
+### Invocation
+
+cat
+
+### Input domain
+
+With no arguments, copy finite stdin using root’s byte-at-a-time interface and modeled read and write events.
+
+### Proof obligation
+
+On EOF, append the complete input to stdout and report status 0. On a modeled failure, preserve the prefix already written and report status 1.
+
+### Test cases
+
+Empty input, embedded NUL and non-ASCII bytes, and read or write failure after partial progress.
+
+### Outside this profile
+
+Named files, transformations, buffered copying, short writes, and hosts outside the modeled I/O events.
 
 ## First milestone: copying through root
 

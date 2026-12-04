@@ -1,8 +1,28 @@
 # head
 
-The first profile is stdin-only `head -n N` for bounded nonnegative `N`. Output through the Nth LF, or all input if EOF comes earlier. The GNU reference accepts `N = 0` and emits empty output. The proof concerns the emitted bytes and allows read-ahead. The first milestone reads `N` from the command line through the [root](../root/SPEC.md) interface.
-
 [Rocq contract](Contract.v) · [Scope and reference fixtures](https://lefttoprove.com/bundles/head.json)
+
+## Proof brief
+
+### Invocation
+
+head -n N
+
+### Input domain
+
+Read finite stdin with successful I/O. Accept no arguments (ten lines) or -n followed by decimal digits representing a count below 2^31.
+
+### Proof obligation
+
+Write through the Nth LF or through EOF, whichever comes first. N = 0 writes nothing. The specified usage errors leave stdout unchanged and return status 1.
+
+### Test cases
+
+Empty input, zero lines, default count, leading zeros, malformed counts, and a final line without LF.
+
+### Outside this profile
+
+File operands, negative or oversized counts, byte mode, failed stream operations, and guarantees about how much input remains unread.
 
 ## First milestone: the line count from argv
 
