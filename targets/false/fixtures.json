@@ -1,0 +1,51 @@
+[
+  {
+    "name": "empty input",
+    "milestone": "false.exit",
+    "args": [],
+    "stdinHex": "",
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 1
+  },
+  {
+    "name": "nonempty input",
+    "milestone": "false.exit",
+    "args": [],
+    "stdinHex": "6162630a",
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 1
+  },
+  {
+    "name": "input left unread",
+    "milestone": "false.exit",
+    "process": "{ false; cat; } < file, where file holds 6162630a; cat still reads all of it",
+    "stdoutHex": "6162630a",
+    "stderrHex": "",
+    "exitStatus": 1
+  },
+  {
+    "name": "stdin that fails if read",
+    "milestone": "false.exit",
+    "process": "stdin is a directory, so any fd_read would fail; false never reads",
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 1
+  },
+  {
+    "name": "closed stdin",
+    "milestone": "false.exit",
+    "process": "stdin closed with <&-",
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 1
+  },
+  {
+    "name": "stdout that fails if written",
+    "milestone": "false.exit",
+    "process": "stdout closed with >&-, so any fd_write would fail; false never writes",
+    "stderrHex": "",
+    "exitStatus": 1
+  }
+]
