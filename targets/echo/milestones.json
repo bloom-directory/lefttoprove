@@ -1,0 +1,14 @@
+{
+  "milestones": [
+    {
+      "id": "echo.join",
+      "title": "Join operands with one space",
+      "summary": "The echo export writes every operand to stdout, separated by one ASCII space, and ends the line with LF. Empty operands are preserved and every operand byte is written unchanged.",
+      "statement": "join",
+      "theorem": "join_accepted",
+      "requires": [
+        "root.io"
+      ]
+    }
+  ]
+}
