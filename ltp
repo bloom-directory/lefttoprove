@@ -1,7 +1,7 @@
 #!/bin/sh
 # ltp: pick, claim, check and submit Left to Prove targets.
-# Needs git and python3. `check` needs Docker (or Rocq for --native);
-# `claim` and `submit` need the GitHub CLI (gh).
+# Needs git. `check` needs Bash and Docker (or Rocq for --native).
+# Catalogue commands use Python 3. `claim` and `submit` use the GitHub CLI (gh).
 set -eu
 
 UPSTREAM=bloom-directory/lefttoprove
@@ -374,7 +374,9 @@ infer_target() {
 tree_tar() {
     cd "$root"
     git ls-files -z --cached --others --exclude-standard \
-        | python3 -c 'import os,sys; sys.stdout.write("".join(p+"\0" for p in sys.stdin.read().split("\0") if p and os.path.lexists(p)))' \
+        | bash -c 'while IFS= read -r -d "" path; do
+              if [[ -e $path || -L $path ]]; then printf "%s\0" "$path"; fi
+          done' \
         | if tar --version 2>/dev/null | grep -q bsdtar; then
             COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata --null -T - -cf -
         else
@@ -403,9 +405,10 @@ cmd_check() {
         esac
     done
     need git
-    need python3
+    need bash
     [ -n "$target" ] || target=$(infer_target)
-    "$root/verify" --list | grep -Fxq -- "$target" || die "no registered proof target: $target"
+    "$root/verify" --list | grep -Fxq -- "$target" ||
+        die "$target has no verify.conf. Land its scope and replay setup before submitting a proof."
     if [ "$native" = 1 ]; then
         : "${WASMCERT:?Set WASMCERT to the built WasmCert-Rocq checkout (see targets/root/README.md)}"
         WASMCERT=$(CDPATH= cd -- "$WASMCERT" && pwd)

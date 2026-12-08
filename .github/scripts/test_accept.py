@@ -219,6 +219,7 @@ class GenerationTests(unittest.TestCase):
 
     def test_submission_output_goes_to_stderr(self):
         script = accept["driver"](self.config, self.cat)
+        self.assertIn('compile_proof "$@" >&2', script)
         for line in script.splitlines():
             if "rocq compile" in line and "trusted/Accept" not in line and "trusted/Has" not in line:
                 self.assertTrue(line.rstrip().endswith(">&2"), line)
@@ -399,7 +400,7 @@ class FakeToolchainTests(unittest.TestCase):
         with self.assertRaisesRegex(Rejected, "exactly the contract's type for sample.second"):
             self.check("first_accepted,second_accepted", wrong="second_accepted")
 
-    def test_prepare_uses_trusted_manifest_and_accepts_prebuilt_artifacts_for_local_replay(self):
+    def test_prepare_uses_trusted_manifest(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             submission = root / "submission"
@@ -409,17 +410,6 @@ class FakeToolchainTests(unittest.TestCase):
             accepted.mkdir()
             accept["prepare"](accepted, self.config, "sample", self.tree, submission)
             self.assertIn("RootIO.Sample", (accepted / "trusted/Accept0.v").read_text())
-            local = root / "local"
-            local.mkdir()
-            wasm = root / "sample.wasm"
-            wasm.write_bytes(b"\x00asm")
-            accept["prepare"](local, self.config, "sample", self.tree, self.tree,
-                              replay_only=True, prebuilt=[wasm])
-            self.assertEqual((local / "wasm/sample_bytes.wasm").read_bytes(), wasm.read_bytes())
-            driver = (local / "run.sh").read_text()
-            self.assertIn("rocqchk -silent \"$@\" RootIO.Sample", driver)
-            self.assertNotIn("wasm-tools parse", driver)
-            self.assertNotIn("Trusted.Accept", driver)
 
     def test_claimed_and_base_milestones_are_required(self):
         target = self.config["targets"]["sample"]

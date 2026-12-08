@@ -324,29 +324,14 @@ else
 fi"""
 
 
-def driver(config, target, capture_wasm=False, *, replay_only=False, prebuilt=False):
+def driver(config, target, capture_wasm=False):
     namespace = config["namespace"]
-    if replay_only:
-        headline = ""
-        trusted_mapping = ""
-        check = f"""if command -v rocqchk >/dev/null 2>&1; then
-    rocqchk -silent "$@" {namespace}.{target['proof']}
-elif command -v coqchk >/dev/null 2>&1; then
-    coqchk -silent "$@" {namespace}.{target['proof']}
-else
-    rocq check -silent "$@" {namespace}.{target['proof']}
-fi"""
-    else:
-        headline = """printf '@@ stage headline\\n'
-rocq compile -q "$@" trusted/Headline.v >&2"""
-        trusted_mapping = " -Q trusted Trusted"
-        check = "".join(milestone_driver(index, entry) for index, entry in enumerate(target["milestones"]))
+    milestones = "".join(milestone_driver(index, entry) for index, entry in enumerate(target["milestones"]))
     contracts = "\n".join(
         f'rocq compile -q "$@" spec/{item["module"]}.v >&2' for item in target["contracts"]
     )
-    version = "" if prebuilt else 'printf "@@ wasm-tools %s\\n" "$(wasm-tools --version)"'
     artifacts = "\n".join(
-        ("" if prebuilt else f'wasm-tools parse wat/{item["name"]}.wat -o wasm/{item["name"]}.wasm\n') +
+        f'wasm-tools parse wat/{item["name"]}.wat -o wasm/{item["name"]}.wasm\n'
         f'printf "@@ sha256 %s %s\\n" {item["name"]} "$(digest wasm/{item["name"]}.wasm)"\n'
         f'embed wasm/{item["name"]}.wasm {item["name"]} >> proof/ArtifactBytes.v'
         for item in target["artifacts"]
@@ -357,6 +342,7 @@ rocq compile -q "$@" trusted/Headline.v >&2"""
     ) if capture_wasm else ""
     return f"""set -eu
 cd "$(dirname "$0")"
+. ./replay.sh
 : "${{WASMCERT:?Set WASMCERT to the built WasmCert-Rocq checkout}}"
 theories="$WASMCERT/_build/default/theories"
 
@@ -365,50 +351,28 @@ digest() {{
         cut -d' ' -f1
 }}
 
-embed() {{
-    od -An -v -tx1 "$1" | awk -v name="$2" '
-        BEGIN {{ printf "Definition %s : list byte := [\\n", name }}
-        {{
-            for (i = 1; i <= NF; i++) {{
-                if (seen++) printf "; "
-                printf "Byte.x%s", $i
-            }}
-            printf "\\n"
-        }}
-        END {{ print "]." }}
-    '
-}}
-
 printf '@@ stage build\\n'
-{version}
+printf '@@ wasm-tools %s\\n' "$(wasm-tools --version)"
 printf '%s\\n' 'From Stdlib Require Import List Strings.Byte.' 'Import ListNotations.' \\
     > proof/ArtifactBytes.v
 {artifacts}
 
-set -- -R "$theories" Wasm -Q spec Specs -Q proof {namespace}{trusted_mapping}
+set -- -R "$theories" Wasm -Q spec Specs -Q proof {namespace} -Q trusted Trusted
 printf '@@ stage contracts\\n'
 {contracts}
 
-{headline}
+printf '@@ stage headline\\n'
+rocq compile -q "$@" trusted/Headline.v >&2
 
 printf '@@ stage proof\\n'
-rocq compile -q "$@" proof/ArtifactBytes.v >&2
-files=$(rocq dep -sort "$@" proof/*.v)
-for file in $files; do
-    case $file in
-        proof/ArtifactBytes.v) ;;
-        proof/*.v)
-            rocq compile -q "$@" "$file" >&2
-            ;;
-    esac
-done
-{check}
+compile_proof "$@" >&2
+{milestones}
 {export_wasm}
 printf '@@ stage done\\n'
 """
 
 
-def prepare(work, config, name, trusted, submission, capture_wasm=False, *, replay_only=False, prebuilt=()):
+def prepare(work, config, name, trusted, submission, capture_wasm=False):
     target = config["targets"][name]
     for folder in ("spec", "proof", "trusted", "wat", "wasm"):
         (work / folder).mkdir()
@@ -416,17 +380,14 @@ def prepare(work, config, name, trusted, submission, capture_wasm=False, *, repl
         shutil.copyfile(regular_file(trusted / item["path"]), work / "spec" / f"{item['module']}.v")
     for file_name, path in proof_sources(submission, target).items():
         shutil.copyfile(path, work / "proof" / file_name)
-    for index, item in enumerate(target["artifacts"]):
-        if prebuilt:
-            shutil.copyfile(prebuilt[index], work / "wasm" / f"{item['name']}.wasm")
-        else:
-            shutil.copyfile(regular_file(submission / item["wat"]), work / "wat" / f"{item['name']}.wat")
-    if not replay_only:
-        (work / "trusted" / "Headline.v").write_text(headline_file(target))
-        for index, entry in enumerate(target["milestones"]):
-            (work / "trusted" / f"Has{index}.v").write_text(probe_file(config, target, entry))
-            (work / "trusted" / f"Accept{index}.v").write_text(accept_file(config, target, entry))
-    (work / "run.sh").write_text(driver(config, target, capture_wasm, replay_only=replay_only, prebuilt=bool(prebuilt)))
+    for item in target["artifacts"]:
+        shutil.copyfile(regular_file(submission / item["wat"]), work / "wat" / f"{item['name']}.wat")
+    (work / "trusted" / "Headline.v").write_text(headline_file(target))
+    for index, entry in enumerate(target["milestones"]):
+        (work / "trusted" / f"Has{index}.v").write_text(probe_file(config, target, entry))
+        (work / "trusted" / f"Accept{index}.v").write_text(accept_file(config, target, entry))
+    shutil.copyfile(Path(__file__).with_name("replay.sh"), work / "replay.sh")
+    (work / "run.sh").write_text(driver(config, target, capture_wasm))
 
 
 def run(work, image):
@@ -654,40 +615,6 @@ def summary(name, target, report, error=None):
     return "\n".join(lines) + "\n"
 
 
-def replay_local(root, name, prebuilt):
-    settings = root / ".github" / "verify.conf"
-    config = parse_toolchain(regular_file(settings).read_text(), settings)
-    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
-        raise Rejected(f"Invalid proof target: {name}")
-    target = read_target(root / "targets" / name / "verify.conf")
-    config["targets"] = {name: target}
-    if prebuilt and len(prebuilt) != len(target["artifacts"]):
-        files = " ".join(Path(item["wat"]).with_suffix(".wasm").name for item in target["artifacts"])
-        print(f"Usage: ./verify {name} [{files}]", file=sys.stderr)
-        return 2
-
-    if not os.environ.get("WASMCERT"):
-        raise Rejected("Set WASMCERT to the built WasmCert-Rocq checkout")
-    wasmcert = Path(os.environ["WASMCERT"]).resolve(strict=True)
-    revision = subprocess.check_output(["git", "-C", wasmcert, "rev-parse", "HEAD"], text=True).strip()
-    if revision != config["wasmcert_revision"]:
-        raise Rejected(f"Expected WasmCert-Rocq revision {config['wasmcert_revision']}, found {revision}")
-    theories = wasmcert / "_build" / "default" / "theories"
-    if not theories.is_dir():
-        raise Rejected(f"Build WasmCert-Rocq first: missing {theories}")
-
-    with tempfile.TemporaryDirectory() as directory:
-        work = Path(directory)
-        prepare(work, config, name, root, root, replay_only=True, prebuilt=prebuilt)
-        result = subprocess.run(["sh", str(work / "run.sh")], stdout=subprocess.PIPE,
-                                env={**os.environ, "WASMCERT": str(wasmcert)})
-        if result.returncode:
-            sys.stderr.buffer.write(result.stdout)
-            return result.returncode
-    print(f"{name} proof checked.")
-    return 0
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--trusted", type=Path, required=True, help="base-branch tree")
@@ -705,23 +632,11 @@ def main(argv=None):
                         "claim: require at least one checked milestone, the named milestone "
                         "when supplied, and every milestone the trusted tree proves")
     parser.add_argument("--obligation", default="", help="the milestone a proof pull request claims")
-    parser.add_argument("--replay-only", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("artifacts", nargs="*", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.require == "claim" and args.all:
         parser.error("--require claim checks one --target")
 
     trusted, submission = args.trusted.resolve(), args.submission.resolve()
-    if args.replay_only:
-        if not args.target or trusted != submission or args.image or args.replay_bundle:
-            parser.error("--replay-only needs one target and one checkout with local tools")
-        try:
-            return replay_local(trusted, args.target, args.artifacts)
-        except (Rejected, OSError, subprocess.CalledProcessError) as error:
-            print(f"verify: {error}", file=sys.stderr)
-            return 1
-    if args.artifacts:
-        parser.error("preassembled artifacts are supported only by local proof replay")
     config = load_config(trusted)
     allowlist = load_allowlist(trusted)
     names = sorted(config["targets"]) if args.all else [args.target]

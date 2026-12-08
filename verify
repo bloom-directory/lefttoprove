@@ -53,5 +53,6 @@ if [[ -z ${WASMCERT:-} ]]; then
     exec "$repo/ltp" check "$target"
 fi
 
-exec python3 -B "$repo/.github/scripts/accept.py" --replay-only \
-    --trusted "$repo" --submission "$repo" --target "$target" -- "$@"
+. "$repo/.github/scripts/replay.sh"
+. "$repo/.github/scripts/verify-target.sh"
+replay_target "$@"

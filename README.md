@@ -13,7 +13,7 @@ Start with [root](targets/root/SPEC.md), a shared WASI support library for comma
 | Clone and use the scripts | Git and a POSIX shell (`sh`) |
 | Run a Wasm artifact | [Wasmtime](https://docs.wasmtime.dev/cli.html) for `./run` |
 | Assemble WAT to Wasm | A WAT assembler such as [wasm-tools](https://github.com/bytecodealliance/wasm-tools), when the contribution ships WAT |
-| Replay proofs | Bash, Python 3 and Docker for `./verify`, or Bash, Python 3, [Rocq](https://rocq-prover.org/), and the pinned [WasmCert-Rocq](https://github.com/WasmCert/WasmCert-Rocq) build for native replay |
+| Replay proofs | Bash and Docker for `./verify`, or Bash, wasm-tools, [Rocq](https://rocq-prover.org/), and the pinned [WasmCert-Rocq](https://github.com/WasmCert/WasmCert-Rocq) build for native replay |
 
 Each implementation records the exact versions it uses. The repository scripts use the tools on your `PATH`.
 
@@ -54,7 +54,7 @@ A target with a closed contract is split into milestones, listed in order in its
 
 A milestone is proved when its theorem proves its statement about the bytes built from the submitted `.wat`. A milestone whose theorem the proof doesn't define is open. Each checked milestone can be accepted on its own. So a scope pull request can add a milestone, by defining its statement, adding it to `accepted` and registering it in `milestones.json`, without breaking `main`: the new milestone is open until a proof lands, and the proved ones keep being checked.
 
-For a registered target, proof pull request CI runs `./verify <target>` and the acceptance check in [.github/scripts/accept.py](.github/scripts/accept.py). The check uses the base branch's copy of itself, the shared settings, the allowlist, and each target's `verify.conf`, `Contract.v` and `milestones.json`. It takes only the proof sources and `.wat` files from the pull request. It:
+A target's replay setup must land on the base branch before a proof pull request can pass. CI runs `./verify <target>` and the acceptance check in [.github/scripts/accept.py](.github/scripts/accept.py). The check uses the base branch's copy of itself, the shared settings, the allowlist, and each target's `verify.conf`, `Contract.v` and `milestones.json`. It takes only the proof sources and `.wat` files from the pull request. It:
 
 1. builds the artifacts with the pinned wasm-tools and writes their SHA-256 to the job summary,
 2. compiles the proof against the base `Contract.v`, and checks that `accepted` is the conjunction of the milestones,
