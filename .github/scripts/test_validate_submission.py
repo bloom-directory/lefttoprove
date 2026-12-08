@@ -48,7 +48,8 @@ class ScopeTests(unittest.TestCase):
 
     def test_only_scope_files_are_allowed(self):
         validate_scope(self.target, [self.spec, str(self.target / "Contract.v"), str(self.target / "fixtures.json"),
-                                     str(self.target / "milestones.json"), str(self.target / "run.conf")])
+                                     str(self.target / "milestones.json"), str(self.target / "run.conf"),
+                                     str(self.target / "verify.conf")])
         for name in ("Proof.v", "cat.wat", "cat.wasm", "verify.sh"):
             with self.subTest(name=name), self.assertRaisesRegex(SystemExit, "only change"):
                 validate_scope(self.target, [self.spec, str(self.target / name)])
@@ -62,7 +63,7 @@ class ProofTests(unittest.TestCase):
     def test_proofs_cannot_change_what_they_are_checked_against(self):
         folder = Path("targets/root")
         validate_proof_changes(folder, ["targets/root/Root.v", "targets/root/root.wat"])
-        for name in ("Contract.v", "milestones.json"):
+        for name in ("Contract.v", "milestones.json", "verify.conf"):
             with self.subTest(name=name), self.assertRaisesRegex(SystemExit, "scope submission"):
                 validate_proof_changes(folder, ["targets/root/Root.v", f"targets/root/{name}"])
 
@@ -115,8 +116,10 @@ class MaintenanceTests(unittest.TestCase):
     def test_milestone_registries_trigger_full_recheck(self):
         validate_maintenance(self.pull, "repository", ["targets/wc/milestones.json"])
 
-    def test_run_config_changes_trigger_full_recheck(self):
-        validate_maintenance(self.pull, "repository", ["targets/wc/run.conf"])
+    def test_target_config_changes_trigger_full_recheck(self):
+        for name in ("run.conf", "verify.conf"):
+            with self.subTest(name=name):
+                validate_maintenance(self.pull, "repository", [f"targets/wc/{name}"])
 
     def test_shared_root_proofs_trigger_full_recheck(self):
         validate_maintenance(self.pull, "repository", ["targets/root/Root.v", "targets/cat/Cat.v"])

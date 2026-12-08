@@ -137,7 +137,7 @@ def milestone(target, statement):
 
 
 class GenerationTests(unittest.TestCase):
-    # The targets' build settings come from targets.json, but their
+    # The targets' build settings come from verify.conf, but their
     # milestones are fixed here. Contributors add and retire milestones
     # through scope pull requests, which can't change these tests, so the
     # tests mustn't depend on the current milestones.json files. Recheck
@@ -341,15 +341,15 @@ class FakeToolchainTests(unittest.TestCase):
         folder = self.tree / "targets" / "sample"
         folder.mkdir(parents=True)
         (self.tree / ".github").mkdir()
-        (self.tree / ".github" / "targets.json").write_text(json.dumps({
-            "wasm_tools": "1.252.0", "namespace": "RootIO",
-            "targets": {"sample": {
-                "contracts": [{"module": "SampleContract", "path": "targets/sample/Contract.v"}],
-                "sources": ["targets/sample"], "proof": "Sample",
-                "statement": "Specs.SampleContract.accepted",
-                "artifacts": [{"name": "sample_bytes", "wat": "targets/sample/sample.wat"}],
-            }},
-        }))
+        (self.tree / ".github" / "verify.conf").write_text(
+            "namespace RootIO\nwasm_tools 1.252.0\n"
+            "wasmcert_revision 0123456789012345678901234567890123456789\n"
+        )
+        (folder / "verify.conf").write_text(
+            "proof Sample\nstatement Specs.SampleContract.accepted\nsource targets/sample\n"
+            "contract SampleContract targets/sample/Contract.v\n"
+            "artifact sample_bytes targets/sample/sample.wat\n"
+        )
         (folder / "milestones.json").write_text(json.dumps({"milestones": [
             {"id": "sample.first", "title": "", "summary": "", "statement": "first",
              "theorem": "first_accepted", "requires": []},
@@ -398,6 +398,28 @@ class FakeToolchainTests(unittest.TestCase):
     def test_a_defined_theorem_that_does_not_check_is_rejected(self):
         with self.assertRaisesRegex(Rejected, "exactly the contract's type for sample.second"):
             self.check("first_accepted,second_accepted", wrong="second_accepted")
+
+    def test_prepare_uses_trusted_manifest_and_accepts_prebuilt_artifacts_for_local_replay(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            submission = root / "submission"
+            shutil.copytree(self.tree, submission)
+            (submission / "targets/sample/verify.conf").write_text("proof Different\n")
+            accepted = root / "accepted"
+            accepted.mkdir()
+            accept["prepare"](accepted, self.config, "sample", self.tree, submission)
+            self.assertIn("RootIO.Sample", (accepted / "trusted/Accept0.v").read_text())
+            local = root / "local"
+            local.mkdir()
+            wasm = root / "sample.wasm"
+            wasm.write_bytes(b"\x00asm")
+            accept["prepare"](local, self.config, "sample", self.tree, self.tree,
+                              replay_only=True, prebuilt=[wasm])
+            self.assertEqual((local / "wasm/sample_bytes.wasm").read_bytes(), wasm.read_bytes())
+            driver = (local / "run.sh").read_text()
+            self.assertIn("rocqchk -silent \"$@\" RootIO.Sample", driver)
+            self.assertNotIn("wasm-tools parse", driver)
+            self.assertNotIn("Trusted.Accept", driver)
 
     def test_claimed_and_base_milestones_are_required(self):
         target = self.config["targets"]["sample"]

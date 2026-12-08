@@ -1,7 +1,7 @@
 """Check a target's proof against its closed contract.
 
 This is the trusted acceptance step. CI runs the copy of this script from the
-base branch, with the base branch's targets.json, allowlist and Contract.v
+base branch, with the base branch's verify.conf, allowlist and Contract.v
 files. Only the proof sources and the .wat files come from the submission.
 
 A target's milestones are listed in the base branch's
@@ -69,20 +69,73 @@ class Rejected(Exception):
     pass
 
 
+def records(text, where, fields):
+    for number, line in enumerate(text.splitlines(), 1):
+        words = line.split()
+        if not words or words[0].startswith("#"):
+            continue
+        key, *values = words
+        if key not in fields or len(values) != fields[key]:
+            raise Rejected(f"{where}:{number}: invalid {key} record")
+        yield key, values
+
+
+def parse_toolchain(text, where=".github/verify.conf"):
+    fields = {"namespace": IDENT, "wasm_tools": re.compile(r"[0-9]+\.[0-9]+\.[0-9]+"),
+              "wasmcert_revision": re.compile(r"[0-9a-f]{40}")}
+    config = {}
+    for key, (value,) in records(text, where, dict.fromkeys(fields, 1)):
+        if key in config or not fields[key].fullmatch(value):
+            raise Rejected(f"{where}: invalid or repeated {key}")
+        config[key] = value
+    if missing := fields.keys() - config.keys():
+        raise Rejected(f"{where}: missing {', '.join(sorted(missing))}")
+    return config
+
+
+def parse_target(text, where):
+    fields = {"proof": 1, "statement": 1, "source": 1, "contract": 2, "artifact": 2}
+    target = {"sources": [], "contracts": [], "artifacts": []}
+    for key, values in records(text, where, fields):
+        if key in {"proof", "statement"}:
+            pattern = IDENT if key == "proof" else QUALIFIED
+            if key in target or not pattern.fullmatch(values[0]):
+                raise Rejected(f"{where}: invalid or repeated {key}")
+            target[key] = values[0]
+            continue
+        path = values[-1]
+        if (not re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", path)
+                or any(part in {".", ".."} for part in path.split("/"))):
+            raise Rejected(f"{where}: expected a repository-relative path, got {path}")
+        if key == "source":
+            target["sources"].append(path)
+            continue
+        name = values[0]
+        group, name_key, path_key = (("contracts", "module", "path") if key == "contract"
+                                      else ("artifacts", "name", "wat"))
+        if not IDENT.fullmatch(name) or any(item[name_key] == name for item in target[group]):
+            raise Rejected(f"{where}: invalid or repeated {key} name {name}")
+        target[group].append({name_key: name, path_key: path})
+    if not all(target.get(key) for key in ("proof", "statement", "sources", "contracts", "artifacts")):
+        raise Rejected(f"{where}: expected proof, statement, source, contract and artifact records")
+    return target
+
+
+def read_target(path):
+    return parse_target(regular_file(path).read_text(), path)
+
+
 def load_config(trusted):
-    config = json.loads((trusted / ".github" / "targets.json").read_text())
-    if not IDENT.fullmatch(config["namespace"]):
-        raise Rejected("targets.json: bad namespace")
-    for name, target in config["targets"].items():
-        if not QUALIFIED.fullmatch(target["statement"]) or not IDENT.fullmatch(target["proof"]):
-            raise Rejected(f"targets.json: bad statement or proof for {name}")
-        for item in target["contracts"]:
-            if not IDENT.fullmatch(item["module"]):
-                raise Rejected(f"targets.json: bad contract module for {name}")
-        for item in target["artifacts"]:
-            if not IDENT.fullmatch(item["name"]):
-                raise Rejected(f"targets.json: bad artifact name for {name}")
+    path = trusted / ".github" / "verify.conf"
+    config = parse_toolchain(regular_file(path).read_text(), path)
+    config["targets"] = {}
+    for path in sorted((trusted / "targets").glob("*/verify.conf")):
+        name = path.parent.name
+        if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
+            raise Rejected(f"{path}: invalid target ID {name}")
+        target = read_target(path)
         target["milestones"] = load_milestones(trusted, name)
+        config["targets"][name] = target
     known = {entry["id"] for target in config["targets"].values() for entry in target["milestones"]}
     for name, target in config["targets"].items():
         for entry in target["milestones"]:
@@ -271,14 +324,29 @@ else
 fi"""
 
 
-def driver(config, target, capture_wasm=False):
+def driver(config, target, capture_wasm=False, *, replay_only=False, prebuilt=False):
     namespace = config["namespace"]
-    milestones = "".join(milestone_driver(index, entry) for index, entry in enumerate(target["milestones"]))
+    if replay_only:
+        headline = ""
+        trusted_mapping = ""
+        check = f"""if command -v rocqchk >/dev/null 2>&1; then
+    rocqchk -silent "$@" {namespace}.{target['proof']}
+elif command -v coqchk >/dev/null 2>&1; then
+    coqchk -silent "$@" {namespace}.{target['proof']}
+else
+    rocq check -silent "$@" {namespace}.{target['proof']}
+fi"""
+    else:
+        headline = """printf '@@ stage headline\\n'
+rocq compile -q "$@" trusted/Headline.v >&2"""
+        trusted_mapping = " -Q trusted Trusted"
+        check = "".join(milestone_driver(index, entry) for index, entry in enumerate(target["milestones"]))
     contracts = "\n".join(
         f'rocq compile -q "$@" spec/{item["module"]}.v >&2' for item in target["contracts"]
     )
+    version = "" if prebuilt else 'printf "@@ wasm-tools %s\\n" "$(wasm-tools --version)"'
     artifacts = "\n".join(
-        f'wasm-tools parse wat/{item["name"]}.wat -o wasm/{item["name"]}.wasm\n'
+        ("" if prebuilt else f'wasm-tools parse wat/{item["name"]}.wat -o wasm/{item["name"]}.wasm\n') +
         f'printf "@@ sha256 %s %s\\n" {item["name"]} "$(digest wasm/{item["name"]}.wasm)"\n'
         f'embed wasm/{item["name"]}.wasm {item["name"]} >> proof/ArtifactBytes.v'
         for item in target["artifacts"]
@@ -312,47 +380,53 @@ embed() {{
 }}
 
 printf '@@ stage build\\n'
-printf '@@ wasm-tools %s\\n' "$(wasm-tools --version)"
-mkdir wasm
+{version}
 printf '%s\\n' 'From Stdlib Require Import List Strings.Byte.' 'Import ListNotations.' \\
     > proof/ArtifactBytes.v
 {artifacts}
 
-set -- -R "$theories" Wasm -Q spec Specs -Q proof {namespace} -Q trusted Trusted
+set -- -R "$theories" Wasm -Q spec Specs -Q proof {namespace}{trusted_mapping}
 printf '@@ stage contracts\\n'
 {contracts}
 
-printf '@@ stage headline\\n'
-rocq compile -q "$@" trusted/Headline.v >&2
+{headline}
 
 printf '@@ stage proof\\n'
 rocq compile -q "$@" proof/ArtifactBytes.v >&2
-for file in $(rocq dep -sort "$@" proof/*.v | tr ' ' '\\n' | grep '^proof/'); do
-    if [ "$file" != proof/ArtifactBytes.v ]; then
-        rocq compile -q "$@" "$file" >&2
-    fi
+files=$(rocq dep -sort "$@" proof/*.v)
+for file in $files; do
+    case $file in
+        proof/ArtifactBytes.v) ;;
+        proof/*.v)
+            rocq compile -q "$@" "$file" >&2
+            ;;
+    esac
 done
-{milestones}
+{check}
 {export_wasm}
 printf '@@ stage done\\n'
 """
 
 
-def prepare(work, config, name, trusted, submission, capture_wasm=False):
+def prepare(work, config, name, trusted, submission, capture_wasm=False, *, replay_only=False, prebuilt=()):
     target = config["targets"][name]
-    for folder in ("spec", "proof", "trusted", "wat"):
+    for folder in ("spec", "proof", "trusted", "wat", "wasm"):
         (work / folder).mkdir()
     for item in target["contracts"]:
         shutil.copyfile(regular_file(trusted / item["path"]), work / "spec" / f"{item['module']}.v")
     for file_name, path in proof_sources(submission, target).items():
         shutil.copyfile(path, work / "proof" / file_name)
-    for item in target["artifacts"]:
-        shutil.copyfile(regular_file(submission / item["wat"]), work / "wat" / f"{item['name']}.wat")
-    (work / "trusted" / "Headline.v").write_text(headline_file(target))
-    for index, entry in enumerate(target["milestones"]):
-        (work / "trusted" / f"Has{index}.v").write_text(probe_file(config, target, entry))
-        (work / "trusted" / f"Accept{index}.v").write_text(accept_file(config, target, entry))
-    (work / "run.sh").write_text(driver(config, target, capture_wasm))
+    for index, item in enumerate(target["artifacts"]):
+        if prebuilt:
+            shutil.copyfile(prebuilt[index], work / "wasm" / f"{item['name']}.wasm")
+        else:
+            shutil.copyfile(regular_file(submission / item["wat"]), work / "wat" / f"{item['name']}.wat")
+    if not replay_only:
+        (work / "trusted" / "Headline.v").write_text(headline_file(target))
+        for index, entry in enumerate(target["milestones"]):
+            (work / "trusted" / f"Has{index}.v").write_text(probe_file(config, target, entry))
+            (work / "trusted" / f"Accept{index}.v").write_text(accept_file(config, target, entry))
+    (work / "run.sh").write_text(driver(config, target, capture_wasm, replay_only=replay_only, prebuilt=bool(prebuilt)))
 
 
 def run(work, image):
@@ -580,6 +654,40 @@ def summary(name, target, report, error=None):
     return "\n".join(lines) + "\n"
 
 
+def replay_local(root, name, prebuilt):
+    settings = root / ".github" / "verify.conf"
+    config = parse_toolchain(regular_file(settings).read_text(), settings)
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
+        raise Rejected(f"Invalid proof target: {name}")
+    target = read_target(root / "targets" / name / "verify.conf")
+    config["targets"] = {name: target}
+    if prebuilt and len(prebuilt) != len(target["artifacts"]):
+        files = " ".join(Path(item["wat"]).with_suffix(".wasm").name for item in target["artifacts"])
+        print(f"Usage: ./verify {name} [{files}]", file=sys.stderr)
+        return 2
+
+    if not os.environ.get("WASMCERT"):
+        raise Rejected("Set WASMCERT to the built WasmCert-Rocq checkout")
+    wasmcert = Path(os.environ["WASMCERT"]).resolve(strict=True)
+    revision = subprocess.check_output(["git", "-C", wasmcert, "rev-parse", "HEAD"], text=True).strip()
+    if revision != config["wasmcert_revision"]:
+        raise Rejected(f"Expected WasmCert-Rocq revision {config['wasmcert_revision']}, found {revision}")
+    theories = wasmcert / "_build" / "default" / "theories"
+    if not theories.is_dir():
+        raise Rejected(f"Build WasmCert-Rocq first: missing {theories}")
+
+    with tempfile.TemporaryDirectory() as directory:
+        work = Path(directory)
+        prepare(work, config, name, root, root, replay_only=True, prebuilt=prebuilt)
+        result = subprocess.run(["sh", str(work / "run.sh")], stdout=subprocess.PIPE,
+                                env={**os.environ, "WASMCERT": str(wasmcert)})
+        if result.returncode:
+            sys.stderr.buffer.write(result.stdout)
+            return result.returncode
+    print(f"{name} proof checked.")
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--trusted", type=Path, required=True, help="base-branch tree")
@@ -597,11 +705,23 @@ def main(argv=None):
                         "claim: require at least one checked milestone, the named milestone "
                         "when supplied, and every milestone the trusted tree proves")
     parser.add_argument("--obligation", default="", help="the milestone a proof pull request claims")
+    parser.add_argument("--replay-only", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("artifacts", nargs="*", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.require == "claim" and args.all:
         parser.error("--require claim checks one --target")
 
     trusted, submission = args.trusted.resolve(), args.submission.resolve()
+    if args.replay_only:
+        if not args.target or trusted != submission or args.image or args.replay_bundle:
+            parser.error("--replay-only needs one target and one checkout with local tools")
+        try:
+            return replay_local(trusted, args.target, args.artifacts)
+        except (Rejected, OSError, subprocess.CalledProcessError) as error:
+            print(f"verify: {error}", file=sys.stderr)
+            return 1
+    if args.artifacts:
+        parser.error("preassembled artifacts are supported only by local proof replay")
     config = load_config(trusted)
     allowlist = load_allowlist(trusted)
     names = sorted(config["targets"]) if args.all else [args.target]
@@ -611,7 +731,7 @@ def main(argv=None):
         if not args.all or trusted != submission or not args.image or args.any_wasm_tools:
             parser.error("--replay-bundle requires --all, one checkout and a pinned checker image")
         if any(not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) for name in names):
-            parser.error("targets.json contains an invalid target ID for a replay bundle")
+            parser.error("invalid target ID for a replay bundle")
         if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=all"], cwd=trusted):
             parser.error("--replay-bundle requires a clean checkout")
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=trusted, text=True).strip()
@@ -620,7 +740,7 @@ def main(argv=None):
     status = 0
     for name in names:
         if name not in config["targets"]:
-            message = f"{name} has no closed contract in .github/targets.json, so it can't be checked mechanically."
+            message = f"{name} has no verify.conf, so it can't be checked mechanically."
             print(f"::error::{message}")
             write_summary(f"### Acceptance: {name}\n\n**Rejected.** {message}\n")
             status = 1

@@ -1,132 +1,57 @@
-#!/usr/bin/env -S python3 -B
-import json
-import os
-from pathlib import Path
-import shutil
-import subprocess
-import sys
-import tempfile
+#!/usr/bin/env bash
+set -euo pipefail
 
-REPO = Path(__file__).resolve().parent
-WASMCERT_REVISION = "ca398b783ee58063d967891c0e149f6bd51d00ed"
-USAGE = """Usage: ./verify TARGET [ARTIFACT.wasm ...]
+usage() {
+    cat <<'USAGE'
+Usage: ./verify TARGET [ARTIFACT.wasm ...]
        ./verify --list
        ./verify --library [Rocq load-path options] COMPILED_LIBRARY...
 
-By default, verify assembles the target's WAT and replays its proof in the
-pinned Docker image. Set WASMCERT to use a built WasmCert-Rocq checkout and
-the tools on PATH. With WASMCERT set, you can supply one Wasm file for each
-artifact in .github/targets.json, in the listed order."""
+Proof replay uses the pinned Docker image by default. Set WASMCERT to use
+your built WasmCert-Rocq checkout and the tools on PATH. Native replay can
+also accept preassembled Wasm files in the order declared in verify.conf.
+USAGE
+}
 
+check_library() {
+    if command -v rocqchk >/dev/null 2>&1; then exec rocqchk "$@"; fi
+    if command -v coqchk >/dev/null 2>&1; then exec coqchk "$@"; fi
+    exec rocq check "$@"
+}
 
-def checker():
-    for executable in ("rocqchk", "coqchk"):
-        if shutil.which(executable):
-            return [executable]
-    return ["rocq", "check"]
+repo=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+case ${1:-} in
+    '') usage >&2; exit 2 ;;
+    -h|--help) usage; exit 0 ;;
+    --list)
+        if (( $# != 1 )); then usage >&2; exit 2; fi
+        for config in "$repo"/targets/*/verify.conf; do
+            if [[ -f "$config" ]]; then basename "$(dirname "$config")"; fi
+        done
+        exit 0
+        ;;
+    --library)
+        shift
+        if (( $# == 0 )); then usage >&2; exit 2; fi
+        check_library "$@"
+        ;;
+    -*|*.*) check_library "$@" ;;
+esac
 
+target=$1
+shift
+if [[ ! $target =~ ^[a-z0-9]+(-[a-z0-9]+)*$ || ! -f "$repo/targets/$target/verify.conf" ]]; then
+    printf 'Unknown proof target: %s. Use ./verify --list to see available targets.\n' "$target" >&2
+    exit 2
+fi
 
-def replay(config, name, artifacts, wasmcert):
-    # Use the same source selection as the acceptance checker.
-    sys.path.insert(0, str(REPO / ".github" / "scripts"))
-    from accept import Rejected, proof_sources
+if [[ -z ${WASMCERT:-} ]]; then
+    if (( $# != 0 )); then
+        printf 'Set WASMCERT to check supplied Wasm files.\n' >&2
+        exit 2
+    fi
+    exec "$repo/ltp" check "$target"
+fi
 
-    target = config["targets"][name]
-    revision = subprocess.check_output(
-        ["git", "-C", wasmcert, "rev-parse", "HEAD"], text=True
-    ).strip()
-    if revision != WASMCERT_REVISION:
-        raise ValueError(f"Expected WasmCert-Rocq revision {WASMCERT_REVISION}, found {revision}")
-
-    theories = wasmcert / "_build" / "default" / "theories"
-    if not theories.is_dir():
-        raise ValueError(f"Build WasmCert-Rocq first: missing {theories}")
-
-    with tempfile.TemporaryDirectory() as directory:
-        work = Path(directory)
-        (work / "proof").mkdir()
-        (work / "spec").mkdir()
-
-        for contract in target["contracts"]:
-            shutil.copyfile(REPO / contract["path"], work / "spec" / f"{contract['module']}.v")
-        try:
-            sources = proof_sources(REPO, target)
-        except Rejected as error:
-            raise ValueError(str(error)) from error
-        for filename, path in sources.items():
-            shutil.copyfile(path, work / "proof" / filename)
-
-        with (work / "proof" / "ArtifactBytes.v").open("w") as output:
-            output.write("From Stdlib Require Import List Strings.Byte.\nImport ListNotations.\n")
-            for index, artifact in enumerate(target["artifacts"]):
-                if artifacts:
-                    wasm = Path(artifacts[index])
-                else:
-                    wasm = work / f"{artifact['name']}.wasm"
-                    subprocess.run(["wasm-tools", "parse", REPO / artifact["wat"], "-o", wasm], check=True)
-                octets = [f"Byte.x{byte:02x}" for byte in wasm.read_bytes()]
-                rows = ["; ".join(octets[start:start + 16]) for start in range(0, len(octets), 16)]
-                output.write(f"Definition {artifact['name']} : list byte := [\n")
-                output.write(";\n".join(rows))
-                output.write("\n].\n")
-
-        namespace = config["namespace"]
-        mappings = ["-R", str(theories), "Wasm", "-Q", "spec", "Specs", "-Q", "proof", namespace]
-        for contract in target["contracts"]:
-            subprocess.run(["rocq", "compile", "-q", *mappings, f"spec/{contract['module']}.v"],
-                           cwd=work, check=True)
-        proof_files = ["proof/ArtifactBytes.v", *(f"proof/{filename}" for filename in sources)]
-        ordered = subprocess.check_output(["rocq", "dep", "-sort", *mappings, *proof_files],
-                                          cwd=work, text=True)
-        for path in ordered.split():
-            if path.startswith("proof/"):
-                subprocess.run(["rocq", "compile", "-q", *mappings, path], cwd=work, check=True)
-        subprocess.run([*checker(), "-silent", *mappings, f"{namespace}.{target['proof']}"],
-                       cwd=work, check=True)
-    print(f"{name} proof checked.")
-
-
-def main(args):
-    if not args or args[0] in ("-h", "--help"):
-        print(USAGE, file=sys.stderr if not args else sys.stdout)
-        return 2 if not args else 0
-
-    name, *artifacts = args
-    if name == "--library":
-        if not artifacts:
-            print(USAGE, file=sys.stderr)
-            return 2
-        command = checker()
-        os.execvp(command[0], [*command, *artifacts])
-
-    config = json.loads((REPO / ".github" / "targets.json").read_text())
-    if name == "--list" and not artifacts:
-        print("\n".join(config["targets"]))
-        return 0
-    if name not in config["targets"]:
-        # Keep the original shorthand for checker options and qualified libraries.
-        if (name.startswith("-") and name != "--list") or "." in name:
-            command = checker()
-            os.execvp(command[0], [*command, *args])
-        print(f"Unknown proof target: {name}. Use ./verify --list to see available targets.", file=sys.stderr)
-        return 2
-
-    expected = [Path(item["wat"]).with_suffix(".wasm").name for item in config["targets"][name]["artifacts"]]
-    if artifacts and len(artifacts) != len(expected):
-        print(f"Usage: ./verify {name} [{' '.join(expected)}]", file=sys.stderr)
-        return 2
-    wasmcert = os.environ.get("WASMCERT")
-    if not wasmcert:
-        if artifacts:
-            print("Set WASMCERT to check supplied Wasm files.", file=sys.stderr)
-            return 2
-        os.execv(REPO / "ltp", ["ltp", "check", name])
-    replay(config, name, artifacts, Path(wasmcert).resolve(strict=True))
-    return 0
-
-
-if __name__ == "__main__":
-    try:
-        sys.exit(main(sys.argv[1:]))
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        sys.exit(f"verify: {error}")
+exec python3 -B "$repo/.github/scripts/accept.py" --replay-only \
+    --trusted "$repo" --submission "$repo" --target "$target" -- "$@"

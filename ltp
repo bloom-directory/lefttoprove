@@ -7,7 +7,6 @@ set -eu
 UPSTREAM=bloom-directory/lefttoprove
 SITE=${LTP_SITE:-https://lefttoprove.com}
 IMAGE_REPO=${LTP_IMAGE_REPO:-ghcr.io/bloom-directory/lefttoprove-checker}
-WASM_TOOLS_PIN=1.252.0
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
@@ -412,8 +411,9 @@ cmd_check() {
         WASMCERT=$(CDPATH= cd -- "$WASMCERT" && pwd)
         export WASMCERT
         need wasm-tools
+        pin=$(awk '$1 == "wasm_tools" { print $2 }' "$root/.github/verify.conf")
         v=$(wasm-tools --version | cut -d' ' -f2)
-        [ "$v" = "$WASM_TOOLS_PIN" ] || note "warning: wasm-tools $v, CI pins $WASM_TOOLS_PIN; artifact bytes may differ"
+        [ "$v" = "$pin" ] || note "warning: wasm-tools $v, CI pins $pin; artifact bytes may differ"
         work=$(mktemp -d)
         trap 'rm -rf "$work"' EXIT
         tree_tar | (cd "$work" && tar -xf -)

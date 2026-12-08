@@ -6,7 +6,7 @@ on:
   push:
     branches: [main]
   pull_request:
-    paths: [".github/**", "targets/**/Contract.v", "targets/**/milestones.json", "targets/**/run.conf", "targets/root/**", "ltp", "run", "verify"]
+    paths: [".github/**", "targets/**/Contract.v", "targets/**/milestones.json", "targets/**/run.conf", "targets/**/verify.conf", "targets/root/**", "ltp", "run", "verify"]
   schedule:
     - cron: "17 4 * * 1"
   workflow_dispatch:
