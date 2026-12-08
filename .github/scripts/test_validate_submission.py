@@ -1,5 +1,6 @@
 from pathlib import Path
 import runpy
+import tempfile
 import unittest
 
 
@@ -57,6 +58,16 @@ class ScopeTests(unittest.TestCase):
     def test_spec_change_is_required(self):
         with self.assertRaisesRegex(SystemExit, "must change"):
             validate_scope(self.target, [str(self.target / "Contract.v")])
+
+    def test_initial_scope_includes_replay_configuration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory)
+            spec = str(target / "SPEC.md")
+            config = target / "verify.conf"
+            with self.assertRaisesRegex(SystemExit, "must provide .*verify.conf"):
+                validate_scope(target, [spec])
+            config.touch()
+            validate_scope(target, [spec, str(config)])
 
 
 class ProofTests(unittest.TestCase):

@@ -31,6 +31,9 @@ def validate_scope(folder, changes):
     spec = str(folder / "SPEC.md")
     if spec not in changes:
         sys.exit(f"A scope submission must change {spec}.")
+    config = folder / "verify.conf"
+    if config.is_symlink() or not config.is_file():
+        sys.exit(f"A scope submission must provide {config}.")
     scope_files = ("SPEC.md", "Contract.v", "fixtures.json", "milestones.json", "run.conf", "verify.conf")
     allowed = {str(folder / name) for name in scope_files}
     for path in changes:

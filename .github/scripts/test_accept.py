@@ -1,4 +1,6 @@
+from contextlib import redirect_stdout
 import hashlib
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -399,6 +401,51 @@ class FakeToolchainTests(unittest.TestCase):
     def test_a_defined_theorem_that_does_not_check_is_rejected(self):
         with self.assertRaisesRegex(Rejected, "exactly the contract's type for sample.second"):
             self.check("first_accepted,second_accepted", wrong="second_accepted")
+
+    def test_first_proof_uses_scope_without_placeholder_inputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory) / "scope"
+            shutil.copytree(self.tree, base)
+            target = base / "targets" / "sample"
+            (target / "Sample.v").unlink()
+            (target / "sample.wat").unlink()
+            (base / ".github" / "assumptions-allowlist.txt").write_text("\n".join(ALLOWLIST))
+            os.environ.update({**self.environment, "FAKE_THEOREMS": "first_accepted"})
+            scoped = accept["check_target"](self.config, "sample", base, base, None, False, ALLOWLIST,
+                                            allow_scope=True)
+            self.assertTrue(scoped["scope_only"])
+            self.assertEqual(scoped["proved"], [])
+            self.assertEqual(scoped["open"], ["sample.first", "sample.second"])
+            self.assertEqual(scoped["sha256"], [])
+            bundle = Path(directory) / "bundle"
+            accept["write_bundle"](bundle, "a" * 40, "image", self.config, {
+                "sample": {**scoped, "checked_wasm": {}},
+            })
+            published = json.loads((bundle / "manifest.json").read_text())["targets"]["sample"]
+            self.assertEqual(published["artifacts"], [])
+            self.assertEqual([entry["status"] for entry in published["milestones"]], ["open", "open"])
+
+            args = ["--trusted", str(base), "--submission", str(self.tree), "--target", "sample", "--require", "claim"]
+            output = StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(accept["main"]([*args, "--obligation", "sample.first"]), 0)
+                self.assertEqual(accept["main"]([*args, "--obligation", "sample.second"]), 1)
+            self.assertIn("sample: base branch proves no milestones", output.getvalue())
+            self.assertIn("Not proved: sample.second", output.getvalue())
+
+            output = StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(accept["main"](["--trusted", str(base), "--submission", str(base),
+                                                 "--list-replayable"]), 0)
+            self.assertEqual(output.getvalue(), "")
+
+            (target / "sample.wat").write_text("(module)")
+            with self.assertRaisesRegex(Rejected, "Missing proof module"):
+                accept["check_target"](self.config, "sample", base, base, None, False, ALLOWLIST, allow_scope=True)
+            (target / "sample.wat").unlink()
+            (target / "Sample.v").write_text("")
+            with self.assertRaisesRegex(Rejected, "sample.wat must be a regular file"):
+                accept["check_target"](self.config, "sample", base, base, None, False, ALLOWLIST, allow_scope=True)
 
     def test_prepare_uses_trusted_manifest(self):
         with tempfile.TemporaryDirectory() as directory:
