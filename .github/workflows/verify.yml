@@ -26,6 +26,23 @@ jobs:
       - name: Validate target and contribution type
         id: submission
         run: python3 .github/scripts/validate-submission.py
+      - name: Require proof replay on the base branch
+        if: steps.submission.outputs.kind == 'proof'
+        env:
+          TARGET: ${{ steps.submission.outputs.target }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -o pipefail
+          if git cat-file -e "$BASE_SHA:targets/$TARGET/verify.conf" 2>/dev/null; then
+            exit 0
+          fi
+          if git cat-file -e "$BASE_SHA:.github/targets.json" 2>/dev/null &&
+            git show "$BASE_SHA:.github/targets.json" | jq -e --arg target "$TARGET" '.targets | has($target)' >/dev/null; then
+            exit 0
+          fi
+          echo "::error::$TARGET has no proof replay on the base branch. Land its scope and replay setup first."
+          exit 1
       - name: Pull checker image
         id: image
         if: steps.submission.outputs.kind == 'proof'
@@ -57,9 +74,9 @@ jobs:
           set -o pipefail
           git archive HEAD | docker run --rm -i --network none --cap-drop ALL \
             --security-opt no-new-privileges lefttoprove-verifier \
-            sh -ec 'work=$(mktemp -d); tar -xf - -C "$work"; cd "$work"; exec opam exec -- sh "$1"' \
-            sh "targets/$TARGET/verify.sh"
-      # The acceptance check runs the base branch's checker, targets.json,
+            sh -ec 'work=$(mktemp -d); tar -xf - -C "$work"; cd "$work"; exec opam exec -- ./verify "$1"' \
+            sh "$TARGET"
+      # The acceptance check runs the base branch's checker, verify.conf,
       # milestones.json, allowlist and Contract.v files. Only the proof
       # sources and .wat files come from the pull request. It requires the
       # named milestone when supplied, at least one checked milestone,
@@ -78,12 +95,6 @@ jobs:
           if [ ! -f "$trusted/.github/scripts/accept.py" ]; then
             echo "::error::The base branch has no acceptance checker."
             exit 1
-          fi
-          registration=$(python3 -c 'import json, sys; print(sys.argv[2] in json.load(open(sys.argv[1]))["targets"])' \
-            "$trusted/.github/targets.json" "$TARGET")
-          if [ "$registration" = False ]; then
-            echo "::notice::No closed contract on the base branch. This proof requires manual review."
-            exit 0
           fi
           python3 "$trusted/.github/scripts/accept.py" --trusted "$trusted" \
             --submission "$PWD" --target "$TARGET" --image lefttoprove-verifier \

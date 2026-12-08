@@ -7,20 +7,20 @@ The first `head` milestone is stdin-only `head -n N`, with the count read from a
 With `wasm-tools` and Wasmtime on `PATH`, run from the repository root:
 
 ```sh
-printf 'a\nb\nc\n' | ./targets/head/run.sh -n 2
+printf 'a\nb\nc\n' | ./run head -n 2
 ```
 
 With no arguments it prints the first 10 lines. The script assembles three modules in a temporary directory and preloads the adapter and runtime before starting `head`.
 
 ## Replay the proof
 
-Build the pinned WasmCert checkout as described in the [root README](../root/README.md#replay-the-proof), then run:
+With Docker available, run from the repository root:
 
 ```sh
-WASMCERT=/path/to/WasmCert-Rocq ./targets/head/verify.sh
+./verify head
 ```
 
-The script assembles and embeds `root.wasm` and `head.wasm`, compiles both contracts, the step lemmas and both proofs, prints their assumptions, and independently checks the compiled libraries. When assembly and Rocq run separately, pass both binaries as arguments in that order.
+The script assembles and embeds `root.wasm` and `head.wasm`, compiles both contracts, the step lemmas and both proofs, prints their assumptions, and independently checks the compiled libraries. For [native replay](../root/README.md#replay-the-proof) with preassembled bytes, use `./verify head root.wasm head.wasm` with `WASMCERT` set.
 
 ## What the proof covers
 

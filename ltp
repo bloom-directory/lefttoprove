@@ -1,13 +1,12 @@
 #!/bin/sh
 # ltp: pick, claim, check and submit Left to Prove targets.
-# Needs git and python3. `check` needs Docker (or Rocq for --native);
-# `claim` and `submit` need the GitHub CLI (gh).
+# Needs git. `check` needs Bash and Docker (or Rocq for --native).
+# Catalogue commands use Python 3. `claim` and `submit` use the GitHub CLI (gh).
 set -eu
 
 UPSTREAM=bloom-directory/lefttoprove
 SITE=${LTP_SITE:-https://lefttoprove.com}
 IMAGE_REPO=${LTP_IMAGE_REPO:-ghcr.io/bloom-directory/lefttoprove-checker}
-WASM_TOOLS_PIN=1.252.0
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
@@ -25,7 +24,7 @@ Usage: ./ltp <command> [options]
                                Open a draft pull request that claims the
                                target, or one milestone of it such as
                                root.preopens (Contribution: proof, or scope).
-  check [target] [--native]    Replay targets/<target>/verify.sh exactly as
+  check [target] [--native]    Replay ./verify <target> exactly as
                                CI does, from the working tree. --native uses
                                $WASMCERT and the local opam switch instead
                                of the checker image.
@@ -375,7 +374,9 @@ infer_target() {
 tree_tar() {
     cd "$root"
     git ls-files -z --cached --others --exclude-standard \
-        | python3 -c 'import os,sys; sys.stdout.write("".join(p+"\0" for p in sys.stdin.read().split("\0") if p and os.path.lexists(p)))' \
+        | bash -c 'while IFS= read -r -d "" path; do
+              if [[ -e $path || -L $path ]]; then printf "%s\0" "$path"; fi
+          done' \
         | if tar --version 2>/dev/null | grep -q bsdtar; then
             COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata --null -T - -cf -
         else
@@ -404,37 +405,41 @@ cmd_check() {
         esac
     done
     need git
-    need python3
+    need bash
     [ -n "$target" ] || target=$(infer_target)
-    [ -f "$root/targets/$target/verify.sh" ] || die "targets/$target/verify.sh does not exist"
+    "$root/verify" --list | grep -Fxq -- "$target" ||
+        die "$target has no verify.conf. Land its scope and replay setup before submitting a proof."
     if [ "$native" = 1 ]; then
         : "${WASMCERT:?Set WASMCERT to the built WasmCert-Rocq checkout (see targets/root/README.md)}"
+        WASMCERT=$(CDPATH= cd -- "$WASMCERT" && pwd)
+        export WASMCERT
         need wasm-tools
+        pin=$(awk '$1 == "wasm_tools" { print $2 }' "$root/.github/verify.conf")
         v=$(wasm-tools --version | cut -d' ' -f2)
-        [ "$v" = "$WASM_TOOLS_PIN" ] || note "warning: wasm-tools $v, CI pins $WASM_TOOLS_PIN; artifact bytes may differ"
+        [ "$v" = "$pin" ] || note "warning: wasm-tools $v, CI pins $pin; artifact bytes may differ"
         work=$(mktemp -d)
         trap 'rm -rf "$work"' EXIT
         tree_tar | (cd "$work" && tar -xf -)
-        note "replaying targets/$target/verify.sh natively in a clean copy of the working tree"
+        note "replaying ./verify $target natively in a clean copy of the working tree"
         cd "$work"
         if [ -n "${LTP_OPAM_SWITCH:-}" ]; then
-            opam exec --switch="$LTP_OPAM_SWITCH" -- sh "targets/$target/verify.sh"
-        elif [ -n "${OPAM_SWITCH_PREFIX:-}" ]; then
-            sh "targets/$target/verify.sh"
+            opam exec --switch="$LTP_OPAM_SWITCH" -- ./verify "$target"
+        elif [ -n "${OPAM_SWITCH_PREFIX:-}" ] || command -v rocq >/dev/null 2>&1; then
+            ./verify "$target"
         else
             need opam
-            opam exec -- sh "targets/$target/verify.sh"
+            opam exec -- ./verify "$target"
         fi
         return
     fi
     need docker
     image=$(ensure_image)
-    note "replaying targets/$target/verify.sh in $image (no network)"
+    note "replaying ./verify $target in $image (no network)"
     # The docker run line matches .github/workflows/verify.yml.
     tree_tar | docker run --rm -i --platform linux/amd64 --network none --cap-drop ALL \
         --security-opt no-new-privileges "$image" \
-        sh -ec 'work=$(mktemp -d); tar -xf - -C "$work"; cd "$work"; exec opam exec -- sh "$1"' \
-        sh "targets/$target/verify.sh"
+        sh -ec 'work=$(mktemp -d); tar -xf - -C "$work"; cd "$work"; exec opam exec -- ./verify "$1"' \
+        sh "$target"
 }
 
 # How gh names the pull request head for a branch that `submit` pushes to

@@ -1,13 +1,58 @@
-#!/bin/sh
-if [ "$#" -eq 0 ]; then
-    printf 'Usage: ./verify [Rocq load-path options] COMPILED_LIBRARY...\n' >&2
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'USAGE'
+Usage: ./verify TARGET [ARTIFACT.wasm ...]
+       ./verify --list
+       ./verify --library [Rocq load-path options] COMPILED_LIBRARY...
+
+Proof replay uses the pinned Docker image by default. Set WASMCERT to use
+your built WasmCert-Rocq checkout and the tools on PATH. Native replay can
+also accept preassembled Wasm files in the order declared in verify.conf.
+USAGE
+}
+
+check_library() {
+    if command -v rocqchk >/dev/null 2>&1; then exec rocqchk "$@"; fi
+    if command -v coqchk >/dev/null 2>&1; then exec coqchk "$@"; fi
+    exec rocq check "$@"
+}
+
+repo=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+case ${1:-} in
+    '') usage >&2; exit 2 ;;
+    -h|--help) usage; exit 0 ;;
+    --list)
+        if (( $# != 1 )); then usage >&2; exit 2; fi
+        for config in "$repo"/targets/*/verify.conf; do
+            if [[ -f "$config" ]]; then basename "$(dirname "$config")"; fi
+        done
+        exit 0
+        ;;
+    --library)
+        shift
+        if (( $# == 0 )); then usage >&2; exit 2; fi
+        check_library "$@"
+        ;;
+    -*|*.*) check_library "$@" ;;
+esac
+
+target=$1
+shift
+if [[ ! $target =~ ^[a-z0-9]+(-[a-z0-9]+)*$ || ! -f "$repo/targets/$target/verify.conf" ]]; then
+    printf 'Unknown proof target: %s. Use ./verify --list to see available targets.\n' "$target" >&2
     exit 2
 fi
 
-if command -v rocqchk >/dev/null 2>&1; then
-    exec rocqchk "$@"
+if [[ -z ${WASMCERT:-} ]]; then
+    if (( $# != 0 )); then
+        printf 'Set WASMCERT to check supplied Wasm files.\n' >&2
+        exit 2
+    fi
+    exec "$repo/ltp" check "$target"
 fi
-if command -v coqchk >/dev/null 2>&1; then
-    exec coqchk "$@"
-fi
-exec rocq check "$@"
+
+. "$repo/.github/scripts/replay.sh"
+. "$repo/.github/scripts/verify-target.sh"
+replay_target "$@"

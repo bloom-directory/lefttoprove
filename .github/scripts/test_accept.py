@@ -1,4 +1,6 @@
+from contextlib import redirect_stdout
 import hashlib
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -137,7 +139,7 @@ def milestone(target, statement):
 
 
 class GenerationTests(unittest.TestCase):
-    # The targets' build settings come from targets.json, but their
+    # The targets' build settings come from verify.conf, but their
     # milestones are fixed here. Contributors add and retire milestones
     # through scope pull requests, which can't change these tests, so the
     # tests mustn't depend on the current milestones.json files. Recheck
@@ -219,6 +221,7 @@ class GenerationTests(unittest.TestCase):
 
     def test_submission_output_goes_to_stderr(self):
         script = accept["driver"](self.config, self.cat)
+        self.assertIn('compile_proof "$@" >&2', script)
         for line in script.splitlines():
             if "rocq compile" in line and "trusted/Accept" not in line and "trusted/Has" not in line:
                 self.assertTrue(line.rstrip().endswith(">&2"), line)
@@ -341,15 +344,15 @@ class FakeToolchainTests(unittest.TestCase):
         folder = self.tree / "targets" / "sample"
         folder.mkdir(parents=True)
         (self.tree / ".github").mkdir()
-        (self.tree / ".github" / "targets.json").write_text(json.dumps({
-            "wasm_tools": "1.252.0", "namespace": "RootIO",
-            "targets": {"sample": {
-                "contracts": [{"module": "SampleContract", "path": "targets/sample/Contract.v"}],
-                "sources": ["targets/sample"], "proof": "Sample",
-                "statement": "Specs.SampleContract.accepted",
-                "artifacts": [{"name": "sample_bytes", "wat": "targets/sample/sample.wat"}],
-            }},
-        }))
+        (self.tree / ".github" / "verify.conf").write_text(
+            "namespace RootIO\nwasm_tools 1.252.0\n"
+            "wasmcert_revision 0123456789012345678901234567890123456789\n"
+        )
+        (folder / "verify.conf").write_text(
+            "proof Sample\nstatement Specs.SampleContract.accepted\nsource targets/sample\n"
+            "contract SampleContract targets/sample/Contract.v\n"
+            "artifact sample_bytes targets/sample/sample.wat\n"
+        )
         (folder / "milestones.json").write_text(json.dumps({"milestones": [
             {"id": "sample.first", "title": "", "summary": "", "statement": "first",
              "theorem": "first_accepted", "requires": []},
@@ -398,6 +401,62 @@ class FakeToolchainTests(unittest.TestCase):
     def test_a_defined_theorem_that_does_not_check_is_rejected(self):
         with self.assertRaisesRegex(Rejected, "exactly the contract's type for sample.second"):
             self.check("first_accepted,second_accepted", wrong="second_accepted")
+
+    def test_first_proof_uses_scope_without_placeholder_inputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory) / "scope"
+            shutil.copytree(self.tree, base)
+            target = base / "targets" / "sample"
+            (target / "Sample.v").unlink()
+            (target / "sample.wat").unlink()
+            (base / ".github" / "assumptions-allowlist.txt").write_text("\n".join(ALLOWLIST))
+            os.environ.update({**self.environment, "FAKE_THEOREMS": "first_accepted"})
+            scoped = accept["check_target"](self.config, "sample", base, base, None, False, ALLOWLIST,
+                                            allow_scope=True)
+            self.assertTrue(scoped["scope_only"])
+            self.assertEqual(scoped["proved"], [])
+            self.assertEqual(scoped["open"], ["sample.first", "sample.second"])
+            self.assertEqual(scoped["sha256"], [])
+            bundle = Path(directory) / "bundle"
+            accept["write_bundle"](bundle, "a" * 40, "image", self.config, {
+                "sample": {**scoped, "checked_wasm": {}},
+            })
+            published = json.loads((bundle / "manifest.json").read_text())["targets"]["sample"]
+            self.assertEqual(published["artifacts"], [])
+            self.assertEqual([entry["status"] for entry in published["milestones"]], ["open", "open"])
+
+            args = ["--trusted", str(base), "--submission", str(self.tree), "--target", "sample", "--require", "claim"]
+            output = StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(accept["main"]([*args, "--obligation", "sample.first"]), 0)
+                self.assertEqual(accept["main"]([*args, "--obligation", "sample.second"]), 1)
+            self.assertIn("sample: base branch proves no milestones", output.getvalue())
+            self.assertIn("Not proved: sample.second", output.getvalue())
+
+            output = StringIO()
+            with redirect_stdout(output):
+                self.assertEqual(accept["main"](["--trusted", str(base), "--submission", str(base),
+                                                 "--list-replayable"]), 0)
+            self.assertEqual(output.getvalue(), "")
+
+            (target / "sample.wat").write_text("(module)")
+            with self.assertRaisesRegex(Rejected, "Missing proof module"):
+                accept["check_target"](self.config, "sample", base, base, None, False, ALLOWLIST, allow_scope=True)
+            (target / "sample.wat").unlink()
+            (target / "Sample.v").write_text("")
+            with self.assertRaisesRegex(Rejected, "sample.wat must be a regular file"):
+                accept["check_target"](self.config, "sample", base, base, None, False, ALLOWLIST, allow_scope=True)
+
+    def test_prepare_uses_trusted_manifest(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            submission = root / "submission"
+            shutil.copytree(self.tree, submission)
+            (submission / "targets/sample/verify.conf").write_text("proof Different\n")
+            accepted = root / "accepted"
+            accepted.mkdir()
+            accept["prepare"](accepted, self.config, "sample", self.tree, submission)
+            self.assertIn("RootIO.Sample", (accepted / "trusted/Accept0.v").read_text())
 
     def test_claimed_and_base_milestones_are_required(self):
         target = self.config["targets"]["sample"]
