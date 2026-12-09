@@ -50,6 +50,22 @@ On a read error GNU wc 9.1 reports the counts of the bytes read before it, then 
 
 It requires `wc.count` and `root.exit`. With `root.exit`, this covers the run from wc's entry point to the status the host adapter receives.
 
+## Command completion (wc.completion)
+
+Under the same byte I/O model and a linked exit operation that can finish
+from every ready state without changing stdout, the command has a complete
+execution from `_start`. The execution reaches the actual `root.exit`
+invocation in a ready state and then ends, either by returning or trapping
+as specified by the modeled exit operation. The report includes bytes delivered before the final read. The exit status is 0 for EOF and 1 for a read error.
+
+```rocq
+Theorem completion_accepted : WcContract.completion root_bytes wc_bytes.
+```
+
+This supersedes the conditional execution guarantee in `wc.exit`.
+The claim is about the existence of a complete modeled execution. The
+Preview 1 fixtures exercise the process status with the shipped adapter.
+
 ## Checked by fixtures, not by the theorem
 
 - Write errors. When `root.write_byte` reports a failure, wc calls `root.exit` with 1, as GNU wc exits with 1. The theorem's host never fails a write.
