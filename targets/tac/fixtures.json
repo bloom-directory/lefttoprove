@@ -1,0 +1,65 @@
+[
+  {
+    "name": "no records",
+    "stdin": [],
+    "stdout": [],
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "one blank record",
+    "stdin": [[1, "0a"]],
+    "stdout": [[1, "0a"]],
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "single record with embedded NUL and non-UTF-8 byte",
+    "stdin": [[1, "4100ff420a"]],
+    "stdout": [[1, "4100ff420a"]],
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "distinct records retain their internal order",
+    "stdin": [[1, "61620a58595a0a630a"]],
+    "stdout": [[1, "630a58595a0a61620a"]],
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "leading and consecutive blank records",
+    "stdin": [[1, "0a610a0a0a62630a"]],
+    "stdout": [[1, "62630a0a0a610a0a"]],
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "repeated records retain their multiplicities",
+    "stdin": [[1, "410a410a420a"]],
+    "stdout": [[1, "420a410a410a"]],
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "CR belongs to the payload and NUL is data",
+    "stdin": [[1, "610d0a00800a"]],
+    "stdout": [[1, "00800a610d0a"]],
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "input exactly 65536 bytes, LF at the last byte",
+    "stdin": [[65533, "61"], [1, "0a620a"]],
+    "stdout": [[1, "620a"], [65533, "61"], [1, "0a"]],
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "maximum number of records",
+    "stdin": [[65536, "0a"]],
+    "stdout": [[65536, "0a"]],
+    "stderrHex": "",
+    "exitStatus": 0
+  }
+]
