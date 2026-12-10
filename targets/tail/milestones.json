@@ -1,14 +1,6 @@
 {
   "milestones": [
     {
-      "id": "tail.window",
-      "title": "Dropping old lines",
-      "summary": "Dropping complete old lines from the front of the input cannot change its final N lines while at least N lines remain, which is what lets a rolling buffer forget old input.",
-      "statement": "window",
-      "theorem": "window_accepted",
-      "requires": []
-    },
-    {
       "id": "tail.lines",
       "title": "Line suffix",
       "summary": "Read the bounded line count from argv and emit the final N lines of LF-terminated stdin, kept in a private rolling buffer, when they total at most 4095 bytes, under the successful byte I/O model.",

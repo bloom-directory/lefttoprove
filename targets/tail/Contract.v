@@ -141,19 +141,15 @@ Example digit_then_letter :
   usage_error [[Byte.x2d; Byte.x6e]; [Byte.x35; Byte.x78]].
 Proof. apply (bad_suffix [Byte.x35] Byte.x78 []); reflexivity. Qed.
 
-(* Milestone tail.window: dropping complete old lines from the front of the
-   input cannot change the final `count` lines, as long as at least `count`
-   lines remain. This is what lets a rolling buffer forget old input. It is
-   a statement about the specification alone, so it holds for any artifact
-   bytes. *)
+(* A property of the specification, not a milestone: dropping complete old
+   lines from the front of the input cannot change the final `count` lines,
+   as long as at least `count` lines remain. This is what lets a rolling
+   buffer forget old input, and a proof of tail.lines can prove and use it. *)
 Definition drops_old_lines : Prop :=
   forall count old recent,
     terminated old ->
     count <= List.length (input_lines recent) ->
     line_suffix count (old ++ recent) = line_suffix count recent.
-
-Definition window (root_bytes tail_bytes : list Byte.byte) : Prop :=
-  drops_old_lines.
 
 Definition i32 (n : Z) : value := word (Wasm_int.Int32.repr n).
 Definition byte_value (b : Byte.byte) : value := i32 (Z.of_N (Byte.to_N b)).
@@ -362,4 +358,4 @@ Definition lines (root_bytes tail_bytes : list Byte.byte) : Prop :=
    defining its statement above, adding it here and registering it in
    milestones.json. Proved milestones stay checked. *)
 Definition accepted (root_bytes tail_bytes : list Byte.byte) : Prop :=
-  window root_bytes tail_bytes /\ lines root_bytes tail_bytes.
+  lines root_bytes tail_bytes.

@@ -1,6 +1,6 @@
 # tail
 
-The first profile is stdin-only `tail -n N` for bounded nonnegative `N`, on input made of complete LF-terminated lines. Output the final `min(N, line count)` lines in input order. GNU tail accepts `N = 0` and emits empty output. tail can't know which lines are final until EOF, so it keeps a rolling buffer with a documented limit. The milestones prove that forgetting old lines is safe, and that the artifact emits the right suffix whenever that suffix fits in the limit. The count comes from the command line through the [root](../root/SPEC.md) interface.
+The first profile is stdin-only `tail -n N` for bounded nonnegative `N`, on input made of complete LF-terminated lines. Output the final `min(N, line count)` lines in input order. GNU tail accepts `N = 0` and emits empty output. tail can't know which lines are final until EOF, so it keeps a rolling buffer with a documented limit. The milestone proves that the artifact emits the right suffix whenever that suffix fits in the limit. The count comes from the command line through the [root](../root/SPEC.md) interface.
 
 [Rocq contract](Contract.v) · [Scope and reference fixtures](https://lefttoprove.com/bundles/tail.json)
 
@@ -8,32 +8,13 @@ The first profile is stdin-only `tail -n N` for bounded nonnegative `N`, on inpu
 
 `input_lines` splits the input after each LF, and each line keeps its LF. `line_suffix N input` concatenates the last `N` of those lines, or all of them if there are fewer. `terminated input` holds when the input is empty or ends in an LF. A final line without an LF is outside this profile.
 
-## First milestone: dropping old lines (tail.window)
-
-The `tail.window` milestone is proved when this theorem replays, with exactly this type:
-
-```coq
-Theorem window_accepted : TailContract.window root_bytes tail_bytes.
-```
-
-`window` is `drops_old_lines`, a statement about the specification alone, so it holds for any artifact bytes:
-
-```coq
-forall count old recent,
-  terminated old ->
-  count <= List.length (input_lines recent) ->
-  line_suffix count (old ++ recent) = line_suffix count recent.
-```
-
-Dropping complete old lines from the front of the input cannot change the final `count` lines, as long as at least `count` lines remain. This is the brief's obligation for the rolling buffer, and a proof of tail.lines can use it to reason about the lines it has forgotten.
-
-## Second milestone: the line suffix from argv (tail.lines)
+## First milestone: the line suffix from argv (tail.lines)
 
 ```coq
 Theorem lines_accepted : TailContract.lines root_bytes tail_bytes.
 ```
 
-`root_bytes` is the assembled `targets/root/root.wat` and `tail_bytes` is the submitted `tail.wasm`. `lines` is closed, and so is `accepted`, the conjunction of tail's milestones in [milestones.json](milestones.json). The run relation is WasmCert's `reduce_trans`. The statement holds for every host function class, memory implementation and host runtime. It follows [head.lines](../head/SPEC.md#first-milestone-the-line-count-from-argv), with one change: tail keeps its buffer in memory of its own.
+`root_bytes` is the assembled `targets/root/root.wat` and `tail_bytes` is the submitted `tail.wasm`. `lines` is closed, and so is `accepted`, the conjunction of tail's milestones in [milestones.json](milestones.json), for now `lines` alone. The run relation is WasmCert's `reduce_trans`. The statement holds for every host function class, memory implementation and host runtime. It follows [head.lines](../head/SPEC.md#first-milestone-the-line-count-from-argv), with one change: tail keeps its buffer in memory of its own.
 
 - **Decoding.** WasmCert decodes both artifacts.
 - **Interface.** `tail.wasm` exports a function `tail` with no parameters that returns one `i32`: 0 on success and 1 on a usage error. It reads arguments and bytes by importing `root.arg_count`, `root.arg_byte`, `root.read_byte` and `root.write_byte`.
@@ -43,6 +24,19 @@ Theorem lines_accepted : TailContract.lines root_bytes tail_bytes.
 - **Success.** If `line_count args` is `N` with `N < 2^31`, stdin is `terminated`, and `line_suffix N stdin` is at most `buffer_limit` = 4095 bytes long, calling `tail` from any frame returns 0 and stdout gains exactly `line_suffix N stdin`.
 - **Usage errors.** If `usage_error args` holds, calling `tail` returns 1 and stdout is unchanged.
 - **Non-vacuity.** Some store links both modules this way, with tail's memories in place, root exporting all four operations and tail exporting `tail`.
+
+### Dropping old lines
+
+The contract also defines `drops_old_lines`, a property of the specification alone, not a milestone:
+
+```coq
+forall count old recent,
+  terminated old ->
+  count <= List.length (input_lines recent) ->
+  line_suffix count (old ++ recent) = line_suffix count recent.
+```
+
+Dropping complete old lines from the front of the input cannot change the final `count` lines, as long as at least `count` lines remain. This is the brief's obligation for the rolling buffer. It says nothing about the submitted Wasm, so it isn't credited by itself. A proof of tail.lines can prove it and use it to reason about the lines its buffer has forgotten.
 
 ### The buffer limit
 
