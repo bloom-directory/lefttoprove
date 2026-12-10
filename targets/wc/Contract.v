@@ -362,6 +362,9 @@ Definition write_host (stdin stdout : host_state -> list Byte.byte)
    the read past the last byte fails or the report doesn't fit, 0
    otherwise. GNU wc does the same: on a write error it reports "write
    error" on stderr and exits with 1.
+   The state the exit call starts from is ready, so both modules are
+   linked in it and the host answers there. A proof can't pick a state,
+   such as an empty store, from which exit can't run.
    Whatever that exit call does from the state after the writes, returning
    with no values or trapping (RootContract.exit_end), `_start` ends the
    same way, between the same states. After a write failure it may instead
@@ -384,6 +387,7 @@ Definition reports_through_write_errors (root_m wc_m : module) : Prop :=
       List.length (stdin (fst q)) < bound ->
       let write_fails := Nat.ltb (room (fst q)) (List.length (report (stdin (fst q)))) in
       exists mid,
+        ready mid /\
         stdout (fst mid) = stdout (fst q) ++ firstn (room (fst q)) (report (stdin (fst q))) /\
         forall q' final,
           RootContract.exit_end final ->
