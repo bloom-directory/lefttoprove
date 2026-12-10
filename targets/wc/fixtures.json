@@ -29,5 +29,17 @@
     "stdin": "a directory, so the first read fails",
     "stdoutHex": "2020202020203020202020202020300a",
     "exitStatus": 1
+  },
+  {
+    "name": "write error on a full device",
+    "args": [
+      "-l",
+      "-c"
+    ],
+    "milestone": "wc.write",
+    "stdinHex": "610a620a",
+    "stdout": "/dev/full, so every write fails",
+    "stdoutHex": "",
+    "exitStatus": 1
   }
 ]
