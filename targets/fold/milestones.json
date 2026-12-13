@@ -1,0 +1,12 @@
+{
+  "milestones": [
+    {
+      "id": "fold.bytes",
+      "title": "Byte-width wrapping",
+      "summary": "Parse `fold -b -w N` from argv for positive bounded N and wrap LF-terminated stdin lines without CR or BS at N-byte pieces under the successful byte I/O model.",
+      "statement": "bytes",
+      "theorem": "bytes_accepted",
+      "requires": ["root.io"]
+    }
+  ]
+}
