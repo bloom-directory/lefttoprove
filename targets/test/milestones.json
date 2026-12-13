@@ -1,0 +1,14 @@
+{
+  "milestones": [
+    {
+      "id": "test.strings",
+      "title": "Evaluate -n and -z string predicates",
+      "summary": "The test export evaluates -n STRING and -z STRING from root's argument interface, returning 0 when the predicate holds and 1 otherwise, with stdout and stderr unchanged.",
+      "statement": "strings",
+      "theorem": "strings_accepted",
+      "requires": [
+        "root.io"
+      ]
+    }
+  ]
+}
