@@ -1,0 +1,14 @@
+{
+  "milestones": [
+    {
+      "id": "base64.encode",
+      "title": "Encode stdin without wrapping",
+      "summary": "Encode finite stdin bytes with the RFC 4648 Base64 alphabet and canonical padding under base64 -w 0, emitting no trailing LF and returning 0 on full output or 1 on read or write failure.",
+      "statement": "encode",
+      "theorem": "encode_accepted",
+      "requires": [
+        "root.io"
+      ]
+    }
+  ]
+}
