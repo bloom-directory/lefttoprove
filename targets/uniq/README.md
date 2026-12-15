@@ -7,20 +7,20 @@ This milestone is `uniq` with no options on stdin, built on the [root byte I/O l
 With `wasm-tools` and Wasmtime on `PATH`, run from the repository root:
 
 ```sh
-printf 'a\na\nb\na\n' | ./targets/uniq/run.sh
+printf 'a\na\nb\na\n' | ./run uniq
 ```
 
 This prints `a`, `b` and `a` on separate lines. Replay was tested with wasm-tools 1.252.0 and Wasmtime 42.0.1. Both [reference fixtures](https://lefttoprove.com/bundles/uniq.json) match byte for byte, and so does GNU uniq 9.7 (the local build; the pinned reference is 9.11) on further cases: empty input, a final line without LF, CR before LF, bytes 0 and 255, and lines of 2^20 - 1 bytes.
 
 ## Replay the proof
 
-Build the pinned WasmCert checkout as described in the [root README](../root/README.md#replay-the-proof), then run:
+With Docker available, run from the repository root:
 
 ```sh
-WASMCERT=/path/to/WasmCert-Rocq ./targets/uniq/verify.sh
+./verify uniq
 ```
 
-The script assembles and embeds `root.wasm` and `uniq.wasm`, compiles the contract and the proof, prints the assumptions, and checks the compiled libraries. When assembly and Rocq run separately, pass both binaries as arguments in that order.
+The script assembles and embeds `root.wasm` and `uniq.wasm`, compiles the contract and the proof, prints the assumptions, and checks the compiled libraries. For [native replay](../root/README.md#replay-the-proof) with preassembled bytes, use `./verify uniq root.wasm uniq.wasm` with `WASMCERT` set.
 
 ## How uniq works
 

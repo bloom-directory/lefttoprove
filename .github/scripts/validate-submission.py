@@ -31,11 +31,14 @@ def validate_scope(folder, changes):
     spec = str(folder / "SPEC.md")
     if spec not in changes:
         sys.exit(f"A scope submission must change {spec}.")
-    allowed = {spec, str(folder / "Contract.v"), str(folder / "fixtures.json"), str(folder / "milestones.json")}
+    config = folder / "verify.conf"
+    if config.is_symlink() or not config.is_file():
+        sys.exit(f"A scope submission must provide {config}.")
+    scope_files = ("SPEC.md", "Contract.v", "fixtures.json", "milestones.json", "run.conf", "verify.conf")
+    allowed = {str(folder / name) for name in scope_files}
     for path in changes:
         if path not in allowed:
-            sys.exit("A scope submission may only change SPEC.md, Contract.v, fixtures.json, "
-                     f"and milestones.json in {folder}: {path}")
+            sys.exit(f"A scope submission may only change {', '.join(scope_files)} in {folder}: {path}")
     validate_milestone_statements(folder)
 
 
@@ -57,7 +60,7 @@ def validate_milestone_statements(folder):
 def validate_proof_changes(folder, changes):
     # The acceptance check reads these from the base branch, so a proof
     # can't change what it's checked against.
-    for protected in ("Contract.v", "milestones.json"):
+    for protected in ("Contract.v", "milestones.json", "verify.conf"):
         if str(folder / protected) in changes:
             sys.exit(f"A proof submission must not change {folder}/{protected}. Use a scope submission.")
 
@@ -73,9 +76,9 @@ def validate_maintenance(pull, target, changes):
     # compiles root's shared proofs, so any change under targets/root counts.
     if not any(
         path.startswith(".github/")
-        or path == "ltp"
+        or path in {"ltp", "run", "verify"}
         or path.startswith("targets/root/")
-        or (path.startswith("targets/") and Path(path).name in {"Contract.v", "milestones.json", "verify.sh"})
+        or (path.startswith("targets/") and Path(path).name in {"Contract.v", "milestones.json", "run.conf", "verify.conf"})
         for path in changes
     ):
         sys.exit("Maintenance must touch a path covered by Recheck proofs.")
@@ -136,8 +139,6 @@ def main():
     if kind == "scope":
         validate_scope(folder, changes)
     else:
-        if not (folder / "verify.sh").is_file():
-            sys.exit(f"Missing {folder}/verify.sh.")
         if not any(folder.rglob("*.v")) or not any(
             path.suffix in {".wat", ".wasm"} for path in folder.rglob("*") if path.is_file()
         ):

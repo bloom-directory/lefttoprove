@@ -9,13 +9,15 @@ import subprocess
 import tarfile
 import zipfile
 
+from accept import parse_target, parse_toolchain
+
 
 # Rocq-web supplies Stdlib, MathComp, Flocq and ExtLib in its hosted build.
 PACKAGES = {"Wasm": "theories", "compcert": "compcert", "parseque": "parseque"}
 PROJECT = """-R Wasm Wasm
 -R compcert compcert
 -R parseque parseque
--Q proof RootIO
+-Q proof {namespace}
 -Q spec Specs
 """
 EXPORT_SOURCES = r"""
@@ -85,7 +87,12 @@ def main():
     def source(path):
         return git("show", f"{revision}:{path}")
 
-    registry = json.loads(source(".github/targets.json"))
+    legacy = git("ls-tree", "--name-only", revision, "--", ".github/targets.json")
+    if legacy:
+        registry = json.loads(source(".github/targets.json"))
+        namespace = registry["namespace"]
+    else:
+        namespace = parse_toolchain(source(".github/verify.conf").decode())["namespace"]
     dependencies = dependency_sources(args.image)
     files = source_closure(dependencies)
     for name in ("wasmcert", "compcert", "parseque"):
@@ -100,7 +107,11 @@ def main():
         checked = [entry["id"] for entry in result["milestones"] if entry["status"] == "proved"]
         if not checked:
             continue
-        spec = registry["targets"][target]
+        if legacy:
+            spec = registry["targets"][target]
+        else:
+            path = f"targets/{target}/verify.conf"
+            spec = parse_target(source(path).decode(), path)
         for contract in spec["contracts"]:
             contracts[contract["module"] + ".v"] = source(contract["path"])
         for path in git("ls-tree", "-r", "--name-only", revision, "--", *spec["sources"]).decode().splitlines():
@@ -134,7 +145,7 @@ def main():
         definitions.append(f"Definition {name} : list byte := [{terms}].")
         files[f"artifacts/{name}.wasm"] = wasm
     files["proof/ArtifactBytes.v"] = ("\n".join(definitions) + "\n").encode()
-    files["_RocqProject"] = PROJECT.encode()
+    files["_RocqProject"] = PROJECT.format(namespace=namespace).encode()
     files["manifest.json"] = manifest_bytes
 
     args.output.parent.mkdir(parents=True, exist_ok=True)

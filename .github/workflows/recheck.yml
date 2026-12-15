@@ -1,12 +1,12 @@
 name: Recheck proofs
 
-# Replays every target that has a verify.sh. Runs on main to catch regressions
+# Checks every registered scope and replays its proof when present. Runs on main to catch regressions
 # and to refresh the toolchain cache that pull request checks read from.
 on:
   push:
     branches: [main]
   pull_request:
-    paths: [".github/**", "targets/**/Contract.v", "targets/**/milestones.json", "targets/**/verify.sh", "targets/root/**", "ltp"]
+    paths: [".github/**", "targets/**/Contract.v", "targets/**/milestones.json", "targets/**/run.conf", "targets/**/verify.conf", "targets/root/**", "ltp", "run", "verify"]
   schedule:
     - cron: "17 4 * * 1"
   workflow_dispatch:
@@ -54,26 +54,28 @@ jobs:
           load: true
           cache-from: type=gha,scope=proof-toolchain
           cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,scope=proof-toolchain,mode=max' || '' }}
-      - name: Replay every target
+      - name: Replay targets with implementation or proof inputs
         shell: bash
         run: |
           set -o pipefail
           status=0
-          for script in targets/*/verify.sh; do
-            echo "::group::$script"
+          targets=$(python3 .github/scripts/accept.py --trusted . --submission . --list-replayable)
+          while IFS= read -r target; do
+            [ -n "$target" ] || continue
+            echo "::group::./verify $target"
             if git archive HEAD | docker run --rm -i --network none --cap-drop ALL \
                 --security-opt no-new-privileges lefttoprove-verifier \
-                sh -ec 'work=$(mktemp -d); tar -xf - -C "$work"; cd "$work"; exec opam exec -- sh "$1"' \
-                sh "$script"; then
+                sh -ec 'work=$(mktemp -d); tar -xf - -C "$work"; cd "$work"; exec opam exec -- ./verify "$1"' \
+                sh "$target"; then
               echo "::endgroup::"
             else
               echo "::endgroup::"
-              echo "::error::$script failed"
+              echo "::error::./verify $target failed"
               status=1
             fi
-          done
-          exit $status
-      - name: Check every proof against its contract
+          done <<< "$targets"
+          exit "$status"
+      - name: Check every scope and proof against its contract
         id: contracts
         shell: bash
         run: |

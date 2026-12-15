@@ -1,7 +1,53 @@
 #!/bin/sh
-if [ "$#" -eq 0 ]; then
-    printf 'Usage: ./run [Wasmtime options] ARTIFACT.wasm [arguments...]\n' >&2
+set -eu
+
+usage() {
+    printf '%s\n' 'Usage: ./run TARGET [arguments...]' \
+        '       ./run [Wasmtime options] ARTIFACT.wasm [arguments...]' \
+        "Example: printf 'hello\\n' | ./run cat"
+}
+
+case ${1:-} in
+    '') usage >&2; exit 2 ;;
+    -h|--help) usage; exit 0 ;;
+    -*|*/*|*.wasm|*.wat) exec wasmtime run "$@" ;;
+esac
+
+target=$1
+shift
+repo=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+targets=$repo/targets
+config=$targets/$target/run.conf
+module=$targets/$target/$target.wat
+if [ ! -f "$config" ] || [ ! -f "$module" ]; then
+    if [ -f "$target" ]; then
+        exec wasmtime run "$target" "$@"
+    fi
+    printf 'Unknown runnable target: %s\n' "$target" >&2
+    usage >&2
     exit 2
 fi
 
-exec wasmtime run "$@"
+argument_policy=$(cat "$config")
+case $argument_policy in
+    accepts_args=true) ;;
+    accepts_args=false)
+        if [ "$#" -ne 0 ]; then
+            printf 'Usage: ./run %s < input\n' "$target" >&2
+            exit 2
+        fi
+        ;;
+    *)
+        printf '%s: expected accepts_args=true or accepts_args=false\n' "$config" >&2
+        exit 2
+        ;;
+esac
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+wasm-tools parse "$targets/root/wasi-p1.wat" -o "$work/wasi-p1.wasm"
+wasm-tools parse "$targets/root/root.wat" -o "$work/root.wasm"
+wasm-tools parse "$module" -o "$work/$target.wasm"
+
+wasmtime run --preload "root_host=$work/wasi-p1.wasm" \
+    --preload "root=$work/root.wasm" "$work/$target.wasm" "$@"
