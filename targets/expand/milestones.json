@@ -1,0 +1,12 @@
+{
+  "milestones": [
+    {
+      "id": "expand.tabs",
+      "title": "Spaces to the next fixed tab stop",
+      "summary": "The decoded tab_padding export returns the distance to the next fixed tab stop for every positive unsigned i32 interval and every unsigned i32 column.",
+      "statement": "tabs",
+      "theorem": "tabs_accepted",
+      "requires": ["root.io"]
+    }
+  ]
+}
