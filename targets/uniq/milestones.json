@@ -15,6 +15,14 @@
       "statement": "exit_status",
       "theorem": "exit_status_accepted",
       "requires": ["uniq.adjacent", "root.exit"]
+    },
+    {
+      "id": "uniq.completion",
+      "title": "Complete through root.exit",
+      "summary": "_start reaches root.exit with status 0 at EOF or 1 after a read error, then completes with the expected deduplicated output under a responsive exit host.",
+      "statement": "completion",
+      "theorem": "completion_accepted",
+      "requires": ["uniq.adjacent", "root.exit"]
     }
   ]
 }
