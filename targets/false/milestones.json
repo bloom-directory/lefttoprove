@@ -1,0 +1,12 @@
+{
+  "milestones": [
+    {
+      "id": "false.exit",
+      "title": "Failure through root",
+      "summary": "_start calls root.exit with status 1 from its initial state, makes no other host call, and ends as that call ends.",
+      "statement": "exit_status",
+      "theorem": "exit_status_accepted",
+      "requires": ["root.exit"]
+    }
+  ]
+}
