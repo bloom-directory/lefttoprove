@@ -64,6 +64,22 @@ It says:
 
 Together with `root.exit`, this covers the run from head's entry point to the status the host adapter receives. It requires `head.lines` and `root.exit`. Read and write failures stay outside this milestone, as they are for `head.lines`. A later milestone can extend the host model and report them with status 1, as GNU head does.
 
+## Command completion (head.completion)
+
+Under the same byte I/O model and a linked exit operation that can finish
+from every ready state without changing stdout, the command has a complete
+execution from `_start`. The execution reaches the actual `root.exit`
+invocation in a ready state and then ends, either by returning or trapping
+as specified by the modeled exit operation. Valid invocations copy the expected line prefix and reach the call with status 0. Usage errors leave stdout unchanged and reach it with status 1.
+
+```rocq
+Theorem completion_accepted : HeadContract.completion root_bytes head_bytes.
+```
+
+This supersedes the conditional execution guarantee in `head.exit`.
+The claim is about the existence of a complete modeled execution. The
+Preview 1 fixtures exercise the process status with the shipped adapter.
+
 ## Checked by fixtures, not by the theorem
 
 - Each [fixture](fixtures.json)'s `exitStatus` is the status `_start` passes to root's `exit`, as the process exit status the Preview 1 adapter reports.
