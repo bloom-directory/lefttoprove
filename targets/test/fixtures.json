@@ -1,0 +1,142 @@
+[
+  {
+    "name": "empty string with -n",
+    "args": ["-n", ""],
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 1
+  },
+  {
+    "name": "empty string with -z",
+    "args": ["-z", ""],
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "nonempty string with -n",
+    "args": ["-n", "a"],
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "nonempty string with -z",
+    "args": ["-z", "a"],
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 1
+  },
+  {
+    "name": "single space with -n",
+    "args": ["-n", " "],
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "single space with -z",
+    "args": ["-z", " "],
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 1
+  },
+  {
+    "name": "tab and newline with -n",
+    "args": ["-n", "\t\n"],
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "tab and newline with -z",
+    "args": ["-z", "\t\n"],
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 1
+  },
+  {
+    "name": "operator -n as operand to -n",
+    "args": ["-n", "-n"],
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "operator -n as operand to -z",
+    "args": ["-z", "-n"],
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 1
+  },
+  {
+    "name": "operator -z as operand to -n",
+    "args": ["-n", "-z"],
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "operator -z as operand to -z",
+    "args": ["-z", "-z"],
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 1
+  },
+  {
+    "name": "bang as operand to -n",
+    "args": ["-n", "!"],
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "bang as operand to -z",
+    "args": ["-z", "!"],
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 1
+  },
+  {
+    "name": "open paren as operand to -n",
+    "args": ["-n", "("],
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "close paren as operand to -z",
+    "args": ["-z", ")"],
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 1
+  },
+  {
+    "name": "equals as operand to -n",
+    "args": ["-n", "="],
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "unary flag -f as operand to -z",
+    "args": ["-z", "-f"],
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 1
+  },
+  {
+    "name": "multibyte UTF-8 with -n",
+    "args": ["-n", "café"],
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 0
+  },
+  {
+    "name": "multibyte UTF-8 with -z",
+    "args": ["-z", "café"],
+    "stdoutHex": "",
+    "stderrHex": "",
+    "exitStatus": 1
+  }
+]
